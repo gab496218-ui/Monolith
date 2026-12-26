@@ -1,0 +1,667 @@
+// One terminal pane: xterm + its process + its agent record. Panes outlive layout changes (the element just moves).
+const ICON = {
+  minimize: '<path d="M5 12h14"/>',
+  fit: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
+  message: '<path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/>',
+  single: '<rect x="4" y="4" width="16" height="16" rx="2"/>',
+  claude: '<path d="M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M3.34 17 20.66 7M7 20.66 17 3.34" stroke-width="2.2"/>',
+  codex: '<path d="m12 2 9 5v10l-9 5-9-5V7zM7 9l3 3-3 3m5 0h5"/>',
+  shell: '<path d="m4 6 6 6-6 6m9 0h7"/>',
+  shield: '<path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5ZM12 8v4m0 3v.2"/>',
+  clip: '<path d="M7 13l8-8a4 4 0 0 1 6 6L11 21a6 6 0 0 1-8-9L13 2M7 13a2 2 0 1 0 3 3l7-7"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sliders: '<path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  more: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  splitR: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 4v16"/>',
+  splitD: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16"/>',
+  max: '<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/>',
+  unmax: '<path d="M8 4v4H4M16 4v4h4M8 20v-4H4M16 20v-4h4"/>',
+  restart: '<path d="M20 11a8 8 0 0 0-15.5-2M4 5v4h4M4 13a8 8 0 0 0 15.5 2M20 19v-4h-4"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>',
+  cmd: '<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
+  side: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M15 4v16"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
+  agents: '<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9.5 13v1M14.5 13v1"/>',
+  usage: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-5"/>',
+  folder: '<path d="M4 6h5l2 2h9v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/>',
+  book: '<path d="M7 4h10v16l-5-4-5 4z"/>',
+  pulse: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+  star: '<path d="m12 4 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+};
+const icon = (name, label) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>${label ? `<span class="sr">${label}</span>` : ""}`;
+const providerMark = kind => `<span class="studio-only providerMark">${icon(kind === "login" ? "user" : kind)}</span>`;
+
+const STATES = {
+  idle: ["Not started", "idle"], starting: ["Starting", "busy"], running: ["Running", "busy"], waiting: ["Waiting for input", "ok"],
+  approval: ["Needs approval", "warn"], completed: ["Completed", "ok"], failed: ["Failed", "bad"], stopped: ["Stopped", "idle"],
+};
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+// shortcut: matches Claude Code's limit line by its wording; update if Claude changes it
+const LIMIT = /(?:hit your (?:usage )?limit|(?:usage|5-hour|weekly|session) limit reached|limit reached)[^\n]{0,40}?resets?\b[^\n]{0,40}/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shortPath = (p, home) => (!p ? "" : p === home ? "~" : p.split(/[\\/]/).filter(Boolean).pop() || p);
+
+class Pane {
+  constructor(app, spec) {
+    this.app = app;
+    this.continueOnce = !!spec.continue;
+    this.uid = spec.uid || crypto.randomUUID();
+    this.spec = { kind: spec.kind || "claude", cwd: spec.cwd, account: spec.account || "main", codexAccount: spec.codexAccount || app.S.codexAccount, model: spec.model || "",
+      effort: spec.effort || "", sessionId: spec.sessionId || null, title: spec.title || "", renamed: !!spec.renamed };
+    if (spec.provider) this.spec.provider = spec.provider; // sign-in panes only
+    if (!this.spec.title) this.spec.title = this.defaultTitle();
+    Object.assign(this, { state: "idle", pid: null, startedAt: 0, lastActivity: 0, activity: "", exitCode: null, turn: 0, notified: new Set() });
+
+    this.el = document.createElement("div");
+    this.el.className = "pane";
+    this.el.dataset.uid = this.uid;
+    this.el.dataset.kind = this.spec.kind;
+    this.spec.view = spec.view || app.S.defaultView;
+    if (typeof spec.composer === "boolean") this.spec.composer = spec.composer;
+    this.el.innerHTML = `
+      <div class="phead">
+        ${providerMark(this.spec.kind)}
+        <span class="dot"></span><span class="ptitle" title="Double-click to rename"></span><button type="button" class="pacct" data-a="acct" title="Account for this pane: click to switch" aria-haspopup="menu"></button><span class="pmeta"></span>
+        <span class="grow"></span>
+        <div class="studio-only reader" role="group" aria-label="Conversation view">
+          <button data-a="chat">Chat</button><button data-a="terminal">Terminal</button>
+        </div>
+        <button type="button" class="switch-view" data-a="view" hidden></button>
+        <button type="button" class="studio-only composerToggle" data-a="composer">${icon("message")}</button>
+        <button class="icon sm" data-a="splitR" title="Split right (Alt+Shift+=)">${icon("splitR", "Split right")}</button>
+        <button class="icon sm" data-a="splitD" title="Split down (Alt+Shift+-)">${icon("splitD", "Split down")}</button>
+        <button class="icon sm" data-a="quad" title="Four equal panes (2 × 2)">${icon("grid", "Four equal panes")}</button>
+        <button class="icon sm" data-a="max" title="Maximize (Ctrl+Shift+M)">${icon("max", "Maximize")}</button>
+        <button class="icon sm studio-only" data-a="actions" title="Pane actions" aria-haspopup="menu">${icon("more","Pane actions")}</button>
+        <button class="icon sm" data-a="close" title="Close pane (Ctrl+Shift+W)">${icon("x", "Close pane")}</button>
+      </div>
+      <div class="viewport"><div class="pbody"></div><section class="chatlog" hidden aria-label="Conversation" tabindex="0"></section></div>
+      <div class="plimit" hidden role="alert"></div>
+      <div class="pcomp" hidden>
+        <div class="thumbs"></div>
+        <div class="box">
+          <input type="file" multiple hidden>
+          <button type="button" class="studio-only attach" title="Attach files">${icon("clip","Attach files")}</button>
+          <textarea rows="1" placeholder="Message Claude…" aria-label="Message Claude"></textarea>
+          <button type="button" class="studio-only dictate" title="Dictate with Wispr">${icon("mic","Dictate")}</button>
+          <button type="button" class="send" title="Send (Enter)">${icon("send", "Send")}</button>
+        </div>
+        <div class="studio-only paneInfo">${providerMark(this.spec.kind)}<button class="providerInfo" type="button"></button><i></i>${icon("folder")}<span></span></div>
+        <div class="chint"><span><b>Enter</b> send</span><span><b>Shift+Enter</b> new line</span><span><b>Ctrl+V</b> paste text or a screenshot</span><span><b>↑</b> last message</span><span><b>Esc</b> type in the terminal</span></div>
+      </div>
+      <form class="pfind" hidden><input placeholder="Find" aria-label="Find in terminal"><button type="button" data-f="prev" class="ghost">↑</button><button type="button" data-f="next" class="ghost">↓</button><button type="button" data-f="close" class="ghost">esc</button></form>
+      <div class="pover" hidden></div>`;
+    this.body = this.el.querySelector(".pbody");
+    this.over = this.el.querySelector(".pover");
+    this.el.querySelector(".phead").addEventListener("click", (e) => {
+      const a = e.target.closest("button")?.dataset.a;
+      if (!a) return;
+      e.stopPropagation();
+      if (a === "composer") this.toggleComposer();
+      else if (a === "chat" || a === "terminal") this.chat?.show(a === "chat");
+      else if (a === "acct") app.paneAccountMenu(this, e.target.closest("button"));
+      else app.paneAction(this, a, e.target.closest("button"));
+    });
+    this.el.querySelector(".ptitle").addEventListener("dblclick", () => app.renamePane(this));
+    this.el.addEventListener("pointerdown", (e) => app.focusPane(this, false, !!e.target.closest(".pcomp, .plimit, .chatlog, .livebar, .phead button")), true);
+    this.wireDrop();
+    this.wireFind();
+    this.wireComposer();
+    // Interactive Codex does not hand this PTY its thread ID. Never infer
+    // ownership from cwd, timestamps or another process's session files.
+    if (this.spec.kind === "claude") {
+      this.chat = new ChatView(this);
+      this.chat.toggle.hidden = false;
+    }
+    this.updateComposer();
+    this.paint();
+  }
+
+  focusInput() {
+    if (this.chat?.visible && !this.chat.expanded && !this.comp.el.hidden) this.comp.ta.focus({ preventScroll: true });
+    else this.term?.focus();
+  }
+
+  updateComposer() {
+    const coding = ["claude","codex"].includes(this.spec.kind);
+    const open = coding && (!this.app.studio || (this.spec.composer ?? (this.spec.kind === "claude" && this.spec.view === "chat")));
+    const button = this.el.querySelector(".composerToggle");
+    button.hidden = !coding;
+    button.title = (open ? "Hide" : "Show") + " message box";
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(open));
+    // Keep the textarea, attachments and input history attached to this pane.
+    this.comp.el.hidden = !open;
+  }
+
+  toggleComposer() {
+    this.spec.composer = this.comp.el.hidden;
+    this.updateComposer();
+    if (this.chat?.visible) this.chat.live(this.chat.expanded);
+    if (this.comp.el.hidden) this.focusInput();
+    else this.comp.ta.focus({preventScroll:true});
+    this.app.changed();
+  }
+
+  defaultTitle() {
+    if (this.spec.kind === "shell") return "PowerShell";
+    if (this.spec.kind === "login") return `Sign in: ${this.spec.account}`;
+    return shortPath(this.spec.cwd, this.app.info.home) || "Claude";
+  }
+
+  get displayTitle() {
+    if (!this.position || this.app.S.classic) return this.spec.title;
+    return this.position + " · " + this.spec.title;
+  }
+  get statusLabel() {
+    if (this.state === "waiting" && this.finished) return "Finished";
+    return this.spec.kind === "codex" && this.state === "running" ? "Connected" : STATES[this.state][0];
+  }
+  get alive() { return ["starting", "running", "waiting", "approval"].includes(this.state); }
+
+  // ------------------------------------------------------------ terminal
+  mount() {
+    if (this.term) { this.fitSoon(); return; }
+    const S = this.app.S;
+    const term = (this.term = new Terminal({
+      fontFamily: `"${S.fontFamily}", Consolas, monospace`, fontSize: S.fontSize, theme: this.app.palette(this.spec.kind), lineHeight: S.lineHeight, cursorBlink: true,
+      scrollback: 10000, allowTransparency: true, allowProposedApi: true, windowsPty: { backend: "conpty", buildNumber: this.app.info.build },
+    }));
+    this.fit = new FitAddon.FitAddon();
+    this.search = new SearchAddon.SearchAddon();
+    term.loadAddon(this.fit);
+    term.loadAddon(this.search);
+    // Claude copies its own mouse selection with an OSC 52 escape; this writes it to the clipboard. Reads are refused.
+    term.loadAddon(new ClipboardAddon.ClipboardAddon(undefined, { readText: () => "", writeText: (_s, text) => { hex.clipWrite(text); this.app.toast("Copied"); } }));
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, url) => hex.openUrl(url)));
+    term.open(this.body);
+    this.syncRenderer();
+    if (this.chat || this.spec.kind === "codex") {
+      this.marks = new Map();
+      term.onWriteParsed(() => this.scheduleColors());
+      term.onResize(() => this.scheduleColors());
+      term.onScroll(() => this.scheduleColors());
+    }
+    term.onData((d) => { if (this.alive) hex.write(this.uid, d); else if (d === "\r" && !this.alive) this.start(); });
+    term.onResize(({ cols, rows }) => hex.resize(this.uid, cols, rows));
+    term.attachCustomKeyEventHandler((e) => this.key(e));
+    let copyTimer;
+    term.onSelectionChange(() => {
+      clearTimeout(copyTimer);
+      if (S.copyOnSelect && term.hasSelection()) copyTimer = setTimeout(() => hex.clipWrite(term.getSelection()), 200);
+    });
+    // Image-only clipboard (a screenshot): hand it to Claude's own paste-image key. Text goes through xterm's paste.
+    this.body.addEventListener("paste", (e) => {
+      const dt = e.clipboardData;
+      if (dt.getData("text/plain")) return;
+      if ([...dt.items].some((i) => i.type.startsWith("image/")) && this.spec.kind === "claude") {
+        e.preventDefault(); e.stopPropagation();
+        hex.write(this.uid, "\x1bv");
+      }
+    }, true);
+    this.body.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (term.hasSelection()) this.copy(); else navigator.clipboard.readText().then((t) => t && term.paste(t)).catch(() => {});
+    });
+    new ResizeObserver(() => this.fitSoon()).observe(this.body);
+    this.fitSoon();
+  }
+
+  // Decorate the parsed viewport only. Never modify the PTY stream or copied text.
+  scheduleColors() {
+    if (!this.marks || this.colorTimer) return;
+    this.colorTimer = setTimeout(() => {
+      this.colorTimer = null;
+      const t = this.term, b = t.buffer.active, S = this.app.S;
+      const wanted = new Map();
+      if (S.colorOutput || S.matchColors) {
+        let color;
+        for (let row = b.viewportY; row < b.viewportY + t.rows; row++) {
+          const line = b.getLine(row);
+          if (!line) continue;
+          const text = line.translateToString(true).trim();
+          if (!line.isWrapped) {
+            const prompt = /^[>❯›]\s+\S/.test(text);
+            color = prompt && (S.colorOutput || S.matchColors) ? S.userColor
+              : !S.colorOutput ? null
+              : /^(?:✓|✔|\+[^+]|passed\b|success\b)/i.test(text) ? S.successColor
+              : /^(?:✗|✘|-[^-\s]|error\b|failed\b)/i.test(text) ? S.errorColor
+              : /^(?:⚠|warning\b|warn:|do you want to\b)/i.test(text) ? S.warningColor : null;
+          }
+          // Color only cells with no native foreground. Never repaint ANSI code or tool spans.
+          let start = 0, current = null;
+          for (let x = 0; x <= t.cols; x++) {
+            const cell = x < t.cols ? line.getCell(x) : null;
+            const user = S.matchColors && cell?.isBgRGB() && cell.getBgColor() === 0x16200f;
+            const role = user || color === S.userColor;
+            const white = role && (cell?.isFgPalette() && [7,15].includes(cell.getFgColor()) ||
+              cell?.isFgRGB() && [0xffffff,0xeeeeee].includes(cell.getFgColor()));
+            const next = cell && (cell.isFgDefault() || white) && !cell.isInverse() ? (user ? S.userColor : color) : null;
+            if (next !== current) {
+              if (current) wanted.set(row + ":" + start, {row, x:start, width:x-start, color:current});
+              current = next;
+              start = x;
+            }
+          }
+        }
+      }
+      for (const [key, mark] of this.marks) {
+        const next = wanted.get(key);
+        if (next && !mark.marker.isDisposed && mark.buffer === b.type && mark.marker.line === next.row && mark.color === next.color && mark.width === next.width) wanted.delete(key);
+        else { mark.marker.dispose(); this.marks.delete(key); }
+      }
+      for (const [key, span] of wanted) {
+        const marker = t.registerMarker(span.row - b.baseY - b.cursorY);
+        if (!marker) continue;
+        t.registerDecoration({ marker, x:span.x, width:span.width, foregroundColor:span.color });
+        this.marks.set(key, { ...span, marker, buffer:b.type });
+      }
+    }, 110);
+  }
+
+  fitSoon() {
+    cancelAnimationFrame(this.raf);
+    this.raf = requestAnimationFrame(() => { if (this.term && this.body.clientWidth > 20 && this.body.clientHeight > 20) { try { this.fit.fit(); } catch {} } });
+  }
+
+  key(e) {
+    if (e.type !== "keydown") return !(e.key === "Enter" && e.shiftKey);
+    const k = e.key.toLowerCase();
+    if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); if (this.alive) hex.write(this.uid, "\x1b\r"); return false; }
+    if (e.ctrlKey && !e.altKey && k === "v") return false; // let the browser fire a real paste event (works for Wispr too)
+    if (e.ctrlKey && !e.altKey && k === "c" && (e.shiftKey || this.term.hasSelection())) { e.preventDefault(); this.copy(); return false; }
+    if (e.ctrlKey && e.shiftKey && k === "f") { e.preventDefault(); this.openFind(); return false; }
+    return !this.app.shortcut(e); // app shortcuts run from the window listener
+  }
+
+  copy() {
+    const t = this.term.getSelection();
+    if (!t) return;
+    hex.clipWrite(t); this.term.clearSelection(); this.app.toast("Copied");
+  }
+
+  screenText() {
+    const b = this.term.buffer.active, out = [];
+    for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? "");
+    return out.join("\n").replace(/\n+$/, "");
+  }
+
+  // ------------------------------------------------------------ drop + find
+  wireDrop() {
+    const el = this.el;
+    el.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); el.classList.add("drop"); } });
+    el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("drop"); });
+    el.addEventListener("drop", async (e) => {
+      e.preventDefault(); el.classList.remove("drop");
+      const files = [...e.dataTransfer.files].map((f) => hex.pathOf(f)).filter(Boolean);
+      if (files.length && e.target.closest(".pcomp")) return this.attachFiles(files);
+      if (!files.length || !this.term) return;
+      this.app.focusPane(this);
+      const images = this.spec.kind === "claude" && this.alive ? files.filter((f) => IMAGE.test(f)) : [];
+      const rest = files.filter((f) => !images.includes(f));
+      const n = await this.sendImages(images, rest);
+      if (n) this.app.toast(`Attached ${n} image${n > 1 ? "s" : ""}`);
+      if (rest.length) this.term.paste(rest.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ") + " ");
+      this.term.focus();
+    });
+  }
+
+  // Claude attaches an image when it gets Alt+V with the image on the clipboard; one at a time, then the old clipboard text comes back.
+  async sendImages(files, failed = []) {
+    // Claude reads the clipboard a moment after the key, so wait until it shows the new [Image #N] before moving on.
+    const count = () => (this.screenText().match(/\[Image #\d+\]/g) || []).length;
+    let prev = null, n = 0;
+    for (const f of files) {
+      const r = await hex.clipImage(f);
+      if (r.error) { failed.push(f); continue; }
+      if (prev === null) prev = r.prev;
+      const before = count();
+      hex.write(this.uid, "\x1bv");
+      let ok = false;
+      for (let t = 0; t < 50 && !ok; t++) { await sleep(100); ok = count() > before; }
+      if (ok) n++; else failed.push(f);
+    }
+    if (prev) hex.clipWrite(prev);
+    return n;
+  }
+
+  // ------------------------------------------------------------ input box
+  wireComposer() {
+    const c = this.el.querySelector(".pcomp");
+    this.comp = { el: c, ta: c.querySelector("textarea"), thumbs: c.querySelector(".thumbs"), send: c.querySelector(".send"), images: [], hist: [], hi: -1 };
+    const { ta } = this.comp;
+    const picker = c.querySelector("input[type=file]");
+    c.querySelector(".attach").onclick = () => picker.click();
+    picker.onchange = () => {
+      this.attachFiles([...picker.files].map(f => hex.pathOf(f)).filter(Boolean));
+      picker.value = "";
+    };
+    const mic = c.querySelector(".dictate");
+    mic.hidden = !this.app.info.wispr;
+    mic.onclick = () => { this.app.focusPane(this); this.app.wispr(); };
+    const provider = c.querySelector(".providerInfo");
+    if (["claude", "codex"].includes(this.spec.kind)) {
+      provider.title = "Switch account";
+      provider.setAttribute("aria-haspopup","menu");
+      provider.onclick = () => this.app.paneAccountMenu(this, provider);
+    } else provider.disabled = true;
+    if (this.spec.kind === "codex") {
+      ta.placeholder = "Message Codex…";
+      ta.setAttribute("aria-label", "Message Codex");
+      c.querySelector(".chint span:nth-child(3)").textContent = "Ctrl+V paste text";
+    }
+    this.comp.send.onclick = () => this.submit();
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing) { e.preventDefault(); this.submit(); }
+      else if (e.key === "Escape") { e.preventDefault(); if (this.chat?.visible) this.chat.live(true,true); else this.term?.focus(); }
+      else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && this.comp.hist.length) {
+        const atTop = !ta.value.slice(0, ta.selectionStart).includes("\n"), atEnd = !ta.value.slice(ta.selectionEnd).includes("\n");
+        if (e.key === "ArrowUp" && !atTop) return;
+        if (e.key === "ArrowDown" && (!atEnd || this.comp.hi < 0)) return;
+        e.preventDefault();
+        const h = this.comp.hist;
+        this.comp.hi = e.key === "ArrowUp" ? Math.min(h.length - 1, this.comp.hi + 1) : this.comp.hi - 1;
+        ta.value = this.comp.hi < 0 ? "" : h[h.length - 1 - this.comp.hi];
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+    });
+    ta.addEventListener("paste", (e) => {
+      const imgs = [...e.clipboardData.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
+      if (!imgs.length) return;
+      e.preventDefault();
+      if (this.spec.kind === "codex") return this.app.toast("Drop a file into the Codex box to insert its path.");
+      for (const f of imgs) this.attachBlob(f);
+    });
+  }
+
+  async attachBlob(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const r = await hex.saveImage(bytes, blob.type);
+    if (r.error) return this.app.toast(r.error, "bad");
+    this.addThumb(r.path, await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }));
+  }
+  attachFiles(files) {
+    const paths = [];
+    for (const f of files) if (IMAGE.test(f) && this.spec.kind === "claude") this.addThumb(f, null); else paths.push(/\s/.test(f) ? `"${f}"` : f);
+    if (paths.length) { const ta = this.comp.ta; ta.setRangeText(paths.join(" ") + " ", ta.selectionStart, ta.selectionEnd, "end"); }
+    this.comp.ta.focus();
+  }
+  async addThumb(path, url) {
+    url ||= await hex.imageUrl(path);
+    const item = { path };
+    const t = document.createElement("div");
+    t.className = "thumb"; t.title = path;
+    t.innerHTML = `<img alt=""><button type="button" title="Remove" aria-label="Remove image">×</button>`;
+    t.querySelector("img").src = url || "";
+    t.querySelector("button").onclick = () => { this.comp.images = this.comp.images.filter((x) => x !== item); t.remove(); };
+    item.el = t;
+    this.comp.images.push(item);
+    this.comp.thumbs.append(t);
+    this.comp.ta.focus();
+  }
+
+  async submit() {
+    const { ta, images } = this.comp, text = ta.value.replace(/\s+$/, "");
+    if (!text && !images.length) return;
+    if (!this.alive) { this.app.toast("Start this agent first (Enter in the terminal, or the Start button)", "bad"); return; }
+    if (this.sending) return;
+    this.sending = true; this.comp.send.disabled = true;
+    try {
+      const failed = [];
+      if (images.length) await this.sendImages(images.map((i) => i.path), failed);
+      if (failed.length) this.app.toast(`Could not attach ${failed.length} image${failed.length > 1 ? "s" : ""}`, "bad");
+      this.chat?.begin(text || "Image attachment", true);
+      if (text) { this.term.paste(text); await sleep(80); }
+      hex.write(this.uid, "\r");
+      if (text) { this.comp.hist = [...this.comp.hist.filter((x) => x !== text), text].slice(-50); }
+      this.comp.hi = -1;
+      ta.value = "";
+      for (const i of images) i.el.remove();
+      this.comp.images = [];
+    } finally { this.sending = false; this.comp.send.disabled = false; ta.focus(); }
+  }
+
+  // ------------------------------------------------------------ limit banner
+  // A big switch button when this account runs out. Never switches by itself.
+  async limitHit(msg) {
+    if (this.spec.kind !== "claude" || this.limitShown) return;
+    this.limitShown = true;
+    const b = this.el.querySelector(".plimit");
+    this.el.querySelector(".pacct").classList.add("limit");
+    b.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Limit reached. Checking your other accounts…" }));
+    b.hidden = false;
+    await this.app.refreshUsage(true, true);
+    if (!this.limitShown) return;
+    const u = (a) => this.app.usageInfo[a] || {}, pct = (a, k) => u(a)[k]?.utilization ?? 0;
+    const others = this.app.accounts.filter((a) => a !== this.spec.account && this.app.authInfo[a]?.loggedIn !== false && !u(a).expired);
+    // Usage can't be read (e.g. HTTP 429) -> still offer the account, marked unknown, after the ones known to have room.
+    const free = [...others.filter((a) => u(a).five && pct(a, "five") < 100 && pct(a, "week") < 100).sort((x, y) => pct(x, "five") - pct(y, "five")),
+      ...others.filter((a) => !u(a).five)];
+    const mine = u(this.spec.account), when = resetsIn(pct(this.spec.account, "week") >= 100 ? mine.week?.resets_at : mine.five?.resets_at);
+    const p = document.createElement("p");
+    p.innerHTML = "<b></b><span></span>";
+    p.querySelector("b").textContent = `“${this.spec.account}” hit its limit${when ? ` (${when})` : ""}.`;
+    p.querySelector("span").textContent = free.length ? "Switching keeps this conversation going on the other account." : `No other account has room right now.${msg ? ` Claude said: ${msg}` : ""}`;
+    const btn = (label, cls, fn) => Object.assign(document.createElement("button"), { type: "button", className: cls, textContent: label, onclick: fn });
+    b.replaceChildren(p);
+    if (free.length) b.append(btn(`Switch to ${free[0]}  ·  ${u(free[0]).five ? `${Math.round(100 - pct(free[0], "five"))}% left` : "usage unknown"}`, "big-switch", () => { this.clearLimit(); this.app.switchPaneAccount(this, free[0], { ask: false }); }));
+    b.append(btn("Dismiss", "ghost", () => this.clearLimit()));
+    b.querySelector(".big-switch")?.focus();
+  }
+  clearLimit() {
+    this.limitShown = false;
+    this.el.querySelector(".plimit").hidden = true;
+    this.el.querySelector(".pacct").classList.remove("limit");
+  }
+
+  wireFind() {
+    const form = this.el.querySelector(".pfind"), input = form.querySelector("input");
+    const go = (back) => input.value && this.search[back ? "findPrevious" : "findNext"](input.value, { decorations: { activeMatchColorOverviewRuler: "#fab283", matchOverviewRuler: "#606060", activeMatchBackground: "#7a4a2a", matchBackground: "#3c3c3c" } });
+    form.onsubmit = (e) => { e.preventDefault(); go(false); };
+    input.oninput = () => go(false);
+    input.onkeydown = (e) => { if (e.key === "Escape") this.closeFind(); if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); go(true); } };
+    form.onclick = (e) => { const f = e.target.dataset.f; if (f === "prev") go(true); if (f === "next") go(false); if (f === "close") this.closeFind(); };
+  }
+  openFind() { if (this.chat?.visible) this.chat.show(false); const f = this.el.querySelector(".pfind"); f.hidden = false; f.querySelector("input").select(); f.querySelector("input").focus(); }
+  closeFind() { this.el.querySelector(".pfind").hidden = true; this.search?.clearDecorations(); this.term?.focus(); }
+
+  // ------------------------------------------------------------ process
+  async askName() {
+    if (this.askedName || this.spec.title !== "~" || !this.app.S.askNames || document.querySelector("dialog[open]")) return;
+    this.askedName = true;
+    if (!await this.app.nameAgents([this.spec], "Save")) return;
+    this.paint();
+    if (!this.over.hidden) this.showOverlay();
+    this.app.changed();
+  }
+
+  async start({ fresh = false, cont = false, automatic = false, manualResume = false } = {}) {
+    if (this.alive || this.state === "starting") return;
+    if (!automatic) this.askName();
+    this.mount();
+    this.resumeTrust?.dispose();
+    this.chat?.reset();
+    this.set("starting");
+    this.exitCode = null; this.activity = ""; this.over.hidden = true;
+    const restoring = !fresh && this.spec.kind === "claude" && this.spec.sessionId;
+    const s = this.spec;
+    const res = await hex.start(this.uid, { kind: s.kind, cwd: s.cwd, account: s.account, codexAccount: s.codexAccount, provider: s.provider, model: s.model, effort: s.effort,
+      resume: fresh ? null : s.sessionId, continue: cont || this.continueOnce, cols: this.term.cols, rows: this.term.rows });
+    if (res.error) { this.set("failed"); this.activity = res.error; this.showOverlay(); this.app.toast(res.error, "bad"); return; }
+    Object.assign(this, { pid: res.pid, startedAt: res.startedAt, lastActivity: Date.now() });
+    this.continueOnce = false;
+    if (res.sessionId) s.sessionId = res.sessionId;
+    const sameDirectory = res.cwd === s.cwd;
+    if (res.cwd) s.cwd = res.cwd;
+    if (restoring && res.sessionId === restoring) {
+      this.chat.restore(restoring);
+      if (manualResume && !automatic && sameDirectory) this.resumeTrust = new ResumeTrust(this);
+    }
+    if (res.note) this.app.toast(res.note);
+    this.app.changed();
+  }
+
+  async stop() { this.resumeTrust?.dispose(); if (this.alive) { await hex.kill(this.uid); } }
+  async restart() { await this.stop(); await sleep(150); this.term?.reset(); this.state = "idle"; this.start(); }
+
+  write(d) {
+    if (this.state === "starting") this.set(this.spec.kind === "claude" ? "waiting" : "running");
+    this.lastActivity = Date.now();
+    this.term.write(d);
+    if (this.spec.kind === "claude" && !this.limitShown && /limit/i.test(d)) {
+      const plain = d.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "");
+      if (LIMIT.test(plain)) this.limitHit(plain.match(LIMIT)[0].trim());
+    }
+  }
+
+  exited(code, killed) {
+    this.resumeTrust?.dispose();
+    this.exitCode = code; this.pid = null;
+    this.set(killed ? "stopped" : code === 0 ? "completed" : "failed");
+    if (!killed && code !== 0) this.app.notify(this, `exit:${this.startedAt}`, "error", `${this.spec.title} exited unexpectedly`, `Exit code ${code}`);
+    this.term?.write(`\r\n\x1b[90m[${killed ? "stopped" : `ended with code ${code}`}]\x1b[0m\r\n`);
+    this.showOverlay();
+  }
+
+  // Claude's own hook events drive the agent state.
+  event(e) {
+    this.resumeTrust?.dispose();
+    this.chat?.event(e);
+    if (e.session && e.session !== this.spec.sessionId) { this.spec.sessionId = e.session; this.app.changed(); }
+    this.lastActivity = Date.now();
+    switch (e.event) {
+      case "UserPromptSubmit": if (this.limitShown) this.clearLimit(); this.turn++; this.turnAt = Date.now(); this.activity = "Thinking"; this.set("running"); break;
+      case "PreToolUse": this.activity = e.arg ? `${e.tool}: ${e.arg}` : e.tool; this.set("running"); break;
+      case "PostToolUse": if (this.state !== "running") this.set("running"); break;
+      case "PermissionRequest":
+        this.set("approval"); this.activity = e.tool ? `Approve ${e.tool}${e.arg ? ": " + e.arg : ""}` : "Approval needed";
+        this.app.notify(this, `appr:${this.turn}:${e.tool}:${e.arg}`, "approval", `${this.spec.title} needs approval`, this.activity);
+        break;
+      case "Notification":
+        if (e.type === "permission_prompt") {
+          this.set("approval");
+          this.app.notify(this, `appr:${this.turn}:${e.message}`, "approval", `${this.spec.title} needs approval`, e.message);
+        } else if (e.type === "idle_prompt" || e.type === "agent_needs_input" || e.type === "elicitation_dialog") {
+          this.set("waiting");
+          this.app.notify(this, `input:${this.turn}:${e.type}`, "approval", `${this.spec.title} is waiting for you`, e.message);
+        }
+        break;
+      case "Stop": {
+        this.finished = true;
+        this.done = this.app.focus !== this || !document.hasFocus();
+        this.activity = "";
+        if (this.state === "waiting") { this.paint(); this.app.renderSideSoon(); }
+        else this.set("waiting");
+        const long = Date.now() - (this.turnAt || 0) > 5000;
+        if (long) this.app.notify(this, `done:${this.turn}`, "done", `${this.spec.title} finished`, "Ready for your next message");
+        break;
+      }
+      case "StopFailure":
+        this.set("failed"); this.activity = e.message || "API error";
+        // shortcut: matches Claude's error text loosely; tighten if it flags unrelated errors
+        if (/limit|quota|usage/i.test(this.activity) && !/rate.?limit|429|overloaded/i.test(this.activity)) this.limitHit(this.activity);
+        else if (/auth|login|401|403|expired|credential/i.test(this.activity) && this.app.accounts.length > 1) {
+          this.el.querySelector(".pacct").classList.add("limit");
+          this.app.toast(`${this.spec.title}: ${this.activity}. Click the “${this.spec.account}” chip on the pane to move it to another account.`, "bad");
+        }
+        this.app.notify(this, `fail:${this.turn}`, "error", `${this.spec.title} hit an error`, this.activity);
+        break;
+    }
+  }
+
+  set(state) {
+    if (state !== "waiting") this.finished = this.done = false;
+    if (this.state !== state) { this.state = state; this.paint(); this.app.stateChanged(this); }
+  }
+
+  paint() {
+    const label = this.statusLabel, tone = label === "Connected" ? "ok" : STATES[this.state][1];
+    this.el.dataset.state = tone;
+    const title = this.el.querySelector(".ptitle");
+    title.textContent = this.displayTitle;
+    title.title = this.spec.title + " · Double-click to rename";
+    const acct = this.el.querySelector(".pacct");
+    const codex = this.spec.kind === "codex";
+    acct.hidden = this.spec.kind === "shell" || (codex && this.app.codexAccounts.length < 2);
+    acct.textContent = codex ? this.spec.codexAccount : this.spec.account;
+    const doing = ["running", "approval", "failed"].includes(this.state) ? this.activity : ""; // no stale "Thinking" once it stops
+    const meta = [this.spec.kind === "codex" ? "Codex" : this.spec.kind === "shell" ? "shell" : "", label, doing].filter(Boolean).join(" · ");
+    const status = this.el.querySelector(".pmeta");
+    status.title = meta;
+    status.textContent = this.app.studio ? (this.state === "waiting" && !this.finished ? "Ready" : label) : meta;
+    const info = this.el.querySelector(".paneInfo"), s = this.spec;
+    info.querySelector(".providerInfo").textContent = s.kind === "codex" ? ["Codex", this.app.codexAccounts.length > 1 ? s.codexAccount : "Terminal"].join(" · ") : ["Claude", s.model, s.account].filter(Boolean).join(" · ");
+    info.lastElementChild.textContent = shortPath(s.cwd, this.app.info.home);
+    info.lastElementChild.title = s.cwd || "";
+    this.el.querySelector(".dot").title = label;
+  }
+
+  showOverlay() {
+    const s = this.spec, o = this.over;
+    o.replaceChildren();
+    const h = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+    const btn = (label, fn, cls = "ghost") => h("button", { type: "button", className: cls, textContent: label, onclick: (e) => { e.stopPropagation(); fn(); } });
+    if (this.state === "idle") {
+      o.append(h("p", { className: "big", textContent: s.title }), h("p", { textContent: `${s.kind === "codex" ? "Codex" : s.kind === "shell" ? "PowerShell" : "Claude · " + s.account} · ${s.cwd || ""}` }));
+      const row = h("div", { className: "row" });
+      if (s.kind === "codex") row.append(btn("Resume Codex…", () => this.start({ cont: true }), "primary"), btn("New conversation", () => this.start({ fresh: true })));
+      else if (s.kind === "claude" && s.sessionId) row.append(btn("Resume conversation", () => this.start({manualResume:true}), "primary"), btn("New conversation", () => this.start({ fresh: true })));
+      else row.append(btn("Start", () => this.start(), "primary"));
+      if (s.kind === "claude" && this.app.accounts.length > 1) {
+        const sel = h("select", { ariaLabel: "Account for this pane", onchange: () => { s.account = sel.value; this.paint(); this.showOverlay(); this.app.changed(); } },
+          ...this.app.accounts.map((a) => h("option", { value: a, textContent: `account: ${a}`, selected: a === s.account })));
+        row.append(sel);
+      }
+      o.append(row, h("p", { className: "hint", textContent: "Enter starts it" }));
+    } else {
+      o.append(h("p", { className: "big", textContent: STATES[this.state][0] }), h("p", { textContent: this.activity || (this.exitCode != null ? `Exit code ${this.exitCode}` : "") }));
+      const row = h("div", { className: "row" });
+      if (s.kind === "codex") row.append(btn("Resume Codex…", () => this.start({ cont: true }), "primary"), btn("New conversation", () => this.start({ fresh: true })));
+      else if (s.kind === "claude" && s.sessionId) row.append(btn("Resume", () => this.start({manualResume:true}), "primary"), btn("New conversation", () => this.start({ fresh: true })));
+      else row.append(btn("Restart", () => this.start(), "primary"));
+      if (s.kind === "claude" && this.app.accounts.length > 1) { const sw = btn("Switch account…", () => this.app.paneAccountMenu(this, sw)); row.append(sw); }
+      row.append(btn("Close pane", () => this.app.closePane(this)), btn("Dismiss", () => { o.hidden = true; this.term?.focus(); }));
+      o.append(row);
+    }
+    o.hidden = false;
+  }
+
+  syncRenderer() {
+    // WebGL paints dim default-background cells opaque. Keep the same buffer
+    // and use xterm's DOM renderer for wallpaper and desktop transparency.
+    if (this.app.hasBackdrop) {
+      this.gl?.dispose();
+      this.gl = null;
+      return;
+    }
+    if (this.gl || this.webglFallback) return;
+    try {
+      const gl = new WebglAddon.WebglAddon();
+      gl.onContextLoss(() => { this.webglFallback = true; this.gl = null; gl.dispose(); });
+      this.term.loadAddon(gl);
+      this.gl = gl;
+    } catch {
+      this.webglFallback = true;
+    }
+  }
+
+  applySettings() {
+    if (!this.term) return;
+    this.syncRenderer();
+    const S = this.app.S;
+    this.scheduleColors();
+    Object.assign(this.term.options, { fontSize: Math.max(9, Math.min(28, S.fontSize)), fontFamily: `"${S.fontFamily}", Consolas, monospace`, theme: this.app.palette(this.spec.kind), lineHeight: Math.max(1, Math.min(1.6, S.lineHeight)) });
+    this.fitSoon();
+  }
+
+  dispose() { this.resumeTrust?.dispose(); clearTimeout(this.colorTimer); this.chat?.dispose(); this.term?.dispose(); this.el.remove(); }
+}

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file:">
+<title>MONOLITH</title>
+<link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<div id="wallpaper" aria-hidden="true">
+  <img id="bgimage" alt="" hidden>
+  <video id="bgvideo" muted loop autoplay playsinline hidden></video>
+</div>
+<header id="bar">
+  <button id="newTab" class="newbtn" title="New agent (Ctrl+T)"><span class="lbl">New agent</span></button>
+  <div class="drag"><span id="where"></span></div>
+  <button id="attention" class="studio-only" hidden></button>
+  <div id="arrange" class="studio-only" role="group" aria-label="Pane layout"></div>
+  <button id="acctBtn" class="chip" title="Account for new Claude agents" aria-haspopup="menu"><span class="lbl"></span></button>
+  <button id="wisprBtn" class="icon" title="Dictate with Wispr Flow" aria-pressed="false" hidden></button>
+  <button id="layoutBtn" class="icon" title="Layouts" aria-haspopup="menu"></button>
+  <button id="paletteBtn" class="icon" title="Commands (Ctrl+K)"></button>
+  <button id="sideBtn" class="icon" title="Side panel (Ctrl+B)"></button>
+  <button id="setBtn" class="icon" title="Settings (Ctrl+,)"></button>
+  <button id="more" class="icon" title="Workspace menu" aria-haspopup="menu"></button>
+</header>
+<main>
+  <div id="stage">
+    <section id="home">
+      <div id="logo" role="img" aria-label="MONOLITH"></div>
+      <form id="launch">
+        <div class="field">
+          <button type="button" id="dir" title="Choose folder"></button>
+          <div class="row">
+            <select id="provider" aria-label="Coding agent"><option value="claude">Claude</option><option value="codex">Codex</option></select>
+            <button type="button" id="options" class="ghost" aria-controls="advanced" aria-expanded="false">Options</button>
+            <span class="grow"></span>
+            <button type="button" id="contBtn" class="ghost">Continue last</button>
+            <button type="submit" id="go" class="primary">Start Claude</button>
+          </div>
+          <div class="row" id="advanced" hidden>
+            <select id="account" aria-label="Account"></select>
+            <select id="codexAccount" aria-label="Codex account" hidden></select>
+            <select id="model" aria-label="Model"></select>
+            <select id="effort" aria-label="Effort"></select>
+            <select id="count" aria-label="How many agents">
+              <option value="1">1 agent</option><option value="2">2 agents</option><option value="3">3 agents</option><option value="4">4 agents</option>
+            </select>
+            <span class="grow"></span>
+            <button type="button" id="shellBtn" class="ghost">PowerShell</button>
+          </div>
+          <p id="access" class="fine" hidden></p>
+        </div>
+        <div id="recentDirs" class="chips"></div>
+        <p class="hints"><b>enter</b> start <b>ctrl+k</b> commands <b>ctrl+t</b> new agent</p>
+      </form>
+      <div id="history">
+        <input id="filter" type="search" placeholder="Search recent Claude chats" aria-label="Search past sessions">
+        <ul id="sessions"></ul>
+      </div>
+      <span id="version"></span>
+    </section>
+  </div>
+  <aside id="side" aria-label="Agents and usage">
+    <div id="sideGrip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize panel" title="Drag to resize, double-click to reset"></div>
+    <div id="studioNav" class="studio-only"></div>
+    <section id="agentsBody" aria-label="Agents"></section>
+    <div id="sideSplit" class="hgrip" role="separator" aria-orientation="horizontal" aria-label="Resize agents and usage" title="Drag to resize, double-click to reset"></div>
+    <section id="lower">
+      <div id="overview" class="studio-only">
+        <button id="usageLink" title="All accounts and usage details">Usage <span id="usageTime"></span></button>
+        <div id="limits"></div>
+        <button id="systemLink" title="System and agent details">System <span id="systemTotals"></span></button>
+      </div>
+      <nav id="lowerTabs" role="tablist" aria-label="Usage or system"></nav>
+      <div id="lowerBody"></div>
+    </section>
+    <button class="studio-only" id="studioSettings">Settings</button>
+  </aside>
+</main>
+<div id="toasts" aria-live="polite"></div>
+<dialog id="palette" aria-label="Commands">
+  <input id="cmd" placeholder="Search commands and Claude chats" aria-label="Command" autocomplete="off" role="combobox" aria-controls="cmds" aria-expanded="true">
+  <ul id="cmds" role="listbox"></ul>
+</dialog>
+<dialog id="settings" aria-labelledby="setTitle">
+  <form method="dialog">
+    <h2 id="setTitle">Settings</h2>
+    <nav id="pages" aria-label="Settings sections"></nav>
+    <fieldset>
+      <legend>Look</legend>
+      <label class="check"><input name="studio" type="checkbox"> Studio workspace</label>
+      <label>Interface scale
+        <select name="uiScale">
+          <option value="80">80%</option><option value="90">90%</option>
+          <option value="100">100% (default)</option><option value="110">110%</option>
+          <option value="120">120%</option><option value="125">125%</option>
+        </select>
+      </label>
+      <label>Accent <select name="theme"><option value="peach">Peach</option><option value="ember">Ember</option><option value="signal">Signal red</option><option value="mint">Mint</option></select></label>
+      <label>Custom accent <span class="pair"><input name="accentColor" type="color"><button type="button" class="ghost sm" data-clear="accentColor">Use preset</button></span></label>
+      <label>Text <input name="fgColor" type="color"></label>
+      <label>Your messages <input name="userColor" type="color"></label>
+      <label>Background <input name="bgColor" type="color"></label>
+      <label>Panels <input name="panelColor" type="color"></label>
+      <label>Font <input name="fontFamily"></label>
+      <label>Font size <input name="fontSize" type="number" min="9" max="28"></label>
+      <label class="check"><input name="matchColors" type="checkbox"> Claude follows the accent, and your messages use your colour</label>
+    </fieldset>
+    <fieldset>
+      <legend>Views</legend>
+      <label>Open new agents in <select name="defaultView"><option value="terminal">Terminal</option><option value="chat">Chat</option></select></label>
+      <label class="check"><input name="colorOutput" type="checkbox"> Highlight prompts, diffs, warnings and results</label>
+      <label>Chat font size <input name="chatSize" type="number" min="11" max="28"></label>
+      <label>Terminal line height <input name="lineHeight" type="number" min="1" max="1.6" step="0.05"></label>
+      <label class="check"><input type="checkbox" name="chatMono"> Use terminal font for chat</label>
+      <label class="check"><input type="checkbox" name="expandTools"> Expand new tool calls</label>
+      <label>Codex and code <input type="color" name="codexColor"></label>
+      <label>Success <input type="color" name="successColor"></label>
+      <label>Warnings <input type="color" name="warningColor"></label>
+      <label>Errors <input type="color" name="errorColor"></label>
+      <p class="fine">Ctrl+Shift+J switches Claude views. Chat includes saved messages on resume. Use Live for prompts. Codex uses Terminal.</p>
+    </fieldset>
+    <fieldset id="backgroundSettings">
+      <legend>Background</legend>
+      <div class="sourceSwitch" role="group" aria-label="Background source">
+        <button type="button" data-source="off">Off</button>
+        <button type="button" data-source="landscape">Landscape</button>
+        <button type="button" data-source="image">Image</button>
+        <button type="button" data-source="video">Video</button>
+      </div>
+      <div id="backgroundFile"><span id="backgroundName"></span><button type="button" id="pickBackground" class="ghost sm">Change…</button></div>
+      <label>Brightness <span class="pair"><input id="brightness" type="range" min="0" max="150"><output data-for="brightness"></output></span></label>
+      <label>Blur <span class="pair"><input name="videoBlur" type="range" min="0" max="30"><output data-for="videoBlur"></output></span></label>
+      <label>Interface transparency <span class="pair"><input name="surfaceTransparency" type="range" min="0" max="100"><output data-for="surfaceTransparency"></output></span></label>
+      <label>Chat and terminal transparency <span class="pair"><input name="terminalTransparency" type="range" min="0" max="100"><output data-for="terminalTransparency"></output></span></label>
+      <label class="check" id="glassOption"><input type="checkbox" name="desktopGlass"> Show my desktop through MONOLITH</label>
+      <p class="fine" id="glassHint"></p>
+      <p class="fine" id="backgroundHint"></p>
+    </fieldset>
+    <fieldset>
+      <legend>Panel and alerts</legend>
+      <label class="check"><input name="quietHeaders" type="checkbox"> Fade controls on inactive panes until hover or focus</label>
+      <label class="check"><input name="animations" type="checkbox"> Interface animations</label>
+      <label class="check"><input name="classic" type="checkbox"> Classic interface with always-visible actions</label>
+      <label class="check"><input name="sideLeft" type="checkbox"> Agents panel on the left</label>
+      <label class="check" id="notchOption"><input name="notch" type="checkbox"> When HexNotch is running, let the notch show Claude alerts (no Windows pop-ups)</label>
+      <label class="check"><input name="notifyDone" type="checkbox"> Alert when an agent finishes a reply</label>
+      <label class="check"><input name="notifyApproval" type="checkbox"> Alert when an agent needs approval or input</label>
+      <label class="check"><input name="notifyError" type="checkbox"> Alert on errors and crashes</label>
+    </fieldset>
+    <fieldset>
+      <legend>Accounts</legend>
+      <div class="accountList"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Behaviour</legend>
+      <label class="check"><input class="autostart" type="checkbox"> Open MONOLITH when Windows starts</label>
+      <label class="check"><input name="askNames" type="checkbox"> Ask for agent names before launch</label>
+      <label class="check"><input name="copyOnSelect" type="checkbox"> Copy text as soon as it is selected</label>
+      <label class="check"><input name="autoResume" type="checkbox"> On launch, resume Claude panes from last time automatically</label>
+      <div id="trustList"><span id="trustCount"></span><button class="ghost sm" type="button" id="forgetTrust">Forget all</button></div>
+      <label class="check warn"><input name="codexFullAccess" type="checkbox"> Codex Full Access (no approvals or sandbox)</label>
+      <label class="check warn"><input name="bypass" type="checkbox"> Skip permission prompts (Claude can run anything without asking)</label>
+    </fieldset>
+    <p class="hints" id="settingsHelp"></p>
+    <div class="actions"><button type="button" class="ghost" id="resetLook">Reset look</button><span class="grow"></span><button class="primary">Done</button></div>
+  </form>
+</dialog>
+<dialog id="setup" aria-labelledby="setupTitle">
+  <form method="dialog">
+    <img src="mark.svg" alt="HEXOR_8" width="28" height="42">
+    <h2 id="setupTitle">Set up your accounts</h2>
+    <p class="muted">Sign in to Claude Code, Codex or both. One is enough to start, and you can add more later in Settings.</p>
+    <div class="accountList"></div>
+    <label class="check"><input class="autostart" type="checkbox"> Open MONOLITH when Windows starts</label>
+    <p class="fine">Sign-in runs in the official Claude and Codex tools. MONOLITH never sees your password.</p>
+    <div class="actions"><button id="setupDone" class="primary">Open MONOLITH</button></div>
+  </form>
+</dialog>
+<script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
+<script src="../node_modules/@xterm/addon-clipboard/lib/addon-clipboard.js"></script>
+<script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+<script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+<script src="lib/layout.js"></script>
+<script src="lib/chat.js"></script>
+<script src="lib/resume-trust.js"></script>
+<script src="pane.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
