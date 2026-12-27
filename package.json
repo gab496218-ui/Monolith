@@ -1,6 +1,6 @@
 {
   "name": "monolith",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MONOLITH: a multi-agent terminal for Claude Code and Codex (unofficial)",
   "main": "main.js",
   "scripts": {

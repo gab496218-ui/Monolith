@@ -9,7 +9,7 @@ Free and open source, by HEXOR_8. MONOLITH is unofficial and isn't connected to 
 ## Install
 
 1. Install [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://developers.openai.com/codex/cli), or both.
-2. Download `MONOLITH-Setup-1.0.0.exe` from [Releases](https://github.com/hexor8/monolith/releases) and run it.
+2. Download `MONOLITH-Setup-1.0.1.exe` from [Releases](https://github.com/hexor8/monolith/releases) and run it.
 3. MONOLITH opens on a setup screen. Press **Sign in** next to the tool you use and follow the steps in your browser. If you're already signed in to that tool, press **Open MONOLITH**.
 
 The installer isn't code-signed, so Windows SmartScreen may warn you. Choose **More info → Run anyway** if you trust the download. The release page lists its SHA-256 so you can check the file first.
@@ -18,7 +18,7 @@ The installer isn't code-signed, so Windows SmartScreen may warn you. Choose **M
 
 ## More than one account
 
-Press **+ Add account** on the setup screen, or later in **Settings → Accounts**. Give the account a short name such as `work`, then sign in. There's no limit on how many you add for either tool.
+Press **+ Add account** on the setup screen, or later in **Settings → Accounts**. Give the account a name if you like, such as `Work`, then sign in. There's no limit on how many you add for either tool.
 
 **Use for new** picks the account new agents start on. To move one agent, open its pane menu and choose **Switch account…**. MONOLITH never switches accounts by itself.
 

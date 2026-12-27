@@ -195,7 +195,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle("accounts", (_e, p) => names(p));
   ipcMain.handle("accounts:add", (_e, name, share, p) => {
-    try { return accounts.add(String(name), !!share, provider(p)); } catch (e) { return { error: e.message }; }
+    try { return accounts.add(name, !!share, provider(p)); } catch (e) { return { error: e.message }; }
   });
   ipcMain.handle("auth", (_e, name, force, p) => accounts.status(accounts.find(name, provider(p)).name, provider(p) === "codex" ? ptys.codexExe() : ptys.claudeExe(), force, provider(p)));
   ipcMain.handle("autostart", (_e, on) => {

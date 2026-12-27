@@ -4,6 +4,7 @@ const args = process.argv.slice(2);
 if (args[0] === "login") {
   const fs = require("node:fs"), auth = require("node:path").join(process.env.CODEX_HOME, "auth.json");
   if (args[1] === "status") { const on = fs.existsSync(auth); console.error(on ? "Logged in using ChatGPT" : "Not logged in"); process.exit(on ? 0 : 1); }
+  fs.mkdirSync(process.env.CODEX_HOME, { recursive: true });
   fs.writeFileSync(auth, "{}");
   console.log("Successfully logged in");
   process.exit(0);

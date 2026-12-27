@@ -42,7 +42,13 @@ assert.deepStrictEqual([r.p.mem, r.p.count, r.p.cpu], [175, 3, 0]);
 // accounts
 assert.strictEqual(accounts.list()[0].name, "main");
 assert.ok(accounts.NAME.test("work-2") && !accounts.NAME.test("Bad Name") && !accounts.NAME.test("../x"));
-assert.throws(() => accounts.add("../evil", false));
+{
+  const free = () => false, named = (text, ...used) => accounts.nameFor(text, (n) => used.includes(n));
+  assert.deepStrictEqual(["Work", "My Work 2", "Jo.Smith@mail.com", "José", "../evil", "", undefined, "काम", "main"].map((t) => named(t)),
+    ["work", "my-work-2", "jo-smith", "jose", "evil", "account-2", "account-2", "account-2", "main-2"]);
+  assert.deepStrictEqual([named("work", "work", "work-2"), named("", "account-2")], ["work-3", "account-3"]);
+  for (const t of ["x".repeat(99), "a".repeat(19) + " b", "-", "@me"]) assert.ok(accounts.NAME.test(accounts.nameFor(t, free)), t);
+}
 const env = accounts.envFor({ name: "x", dir: "D" }, { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_GIT_BASH_PATH: "g", PATH: "p" });
 assert.deepStrictEqual(env, { CLAUDE_CODE_GIT_BASH_PATH: "g", PATH: "p", CLAUDE_CONFIG_DIR: "D" });
 

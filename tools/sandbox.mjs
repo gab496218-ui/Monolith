@@ -76,11 +76,19 @@ async function setup({js,shot,until}) {
   await js("app.apply({setupDone:false}).then(()=>app.openSetup())");
   await until("account list", () => js("[...document.querySelectorAll('#setup li')].map(l=>l.textContent).join('|').match(/Signed in · pro.*Not signed in/)"));
   await shot("setup");
+  await js("void app.addAccount('codex')"); // nobody signed in: no name question, straight to sign-in
+  await until("main signed in", () => js("document.querySelector('#setup').open && app.codexAuth.main.loggedIn === true && app.codexAccounts.length === 1 && !app.panes.size"));
   await js("void app.addAccount('codex')");
   await until("name form", () => js("!!document.querySelector('dialog.modal[open] input[name=name]')"));
-  await js("(()=>{const d=document.querySelector('dialog.modal[open]'); d.querySelector('[name=name]').value='team'; d.querySelector('.primary').click()})()");
-  await until("back in setup, signed in", () => js("document.querySelector('#setup').open && app.codexAuth.team?.loggedIn === true && app.codexAuth.main.loggedIn === false && ![...app.panes.values()].some(p=>p.spec.kind==='login')"));
+  await js("(()=>{const d=document.querySelector('dialog.modal[open]'); d.querySelector('[name=name]').value='Team@mail.com'; d.querySelector('.primary').click()})()");
+  await until("back in setup, signed in", () => js("document.querySelector('#setup').open && app.codexAuth.team?.loggedIn === true && ![...app.panes.values()].some(p=>p.spec.kind==='login')"));
   await shot("setup-two-codex");
+  // Claude, with a name people really type; "work" is taken, and the sign-in must land in the new folder only.
+  await js("void app.addAccount('claude')");
+  await until("Claude name form", () => js("!!document.querySelector('dialog.modal[open] input[name=name]')"));
+  await js("(()=>{const d=document.querySelector('dialog.modal[open]'); d.querySelector('[name=name]').value='Work@mail.com'; d.querySelector('.primary').click()})()");
+  await until("Claude account signed in", () => js("document.querySelector('#setup').open && app.authInfo['work-2']?.loggedIn === true && !app.panes.size"));
+  if (!fs.existsSync(path.join(home, ".claude-work-2", ".credentials.json")) || fs.existsSync(path.join(home, ".claude-work", ".credentials.json"))) throw Error("Claude sign-in used the wrong folder");
   await js("app.setDefaultAccount('team','codex').then(()=>document.querySelector('#setupDone').click())");
   await until("setup finished", () => js("app.S.setupDone === true && !document.querySelector('#setup').open"));
   await js("app.apply({askNames:false}).then(()=>{app.open([{...app.launchSpec('codex'),title:'T'},{...app.launchSpec('codex'),codexAccount:'main',title:'M'}])})");
@@ -306,7 +314,7 @@ else {
     await js("app.apply({backgroundType:'video',videoOn:false,videoDim:80,videoBlur:6,surfaceTransparency:76})");
     if (!await js("$('.focus .reader [data-a=chat]').getAttribute('aria-pressed')==='true' && !$('#attention').hidden && $('.recentLink').offsetWidth")) throw Error("missing Studio controls");
     await js("$('.focus .reader [data-a=terminal]').click(); $('.focus .reader [data-a=chat]').click()");
-    if (!await js("app.focus.chat.visible && app.focus.pid === " + firstPid)) throw Error("Studio reader changed process");
+    if (!await js("app.focus.chat.visible && app.focus.pid === " + firstPid)) throw Error("Studio reader changed process: " + await js("JSON.stringify({visible:app.focus?.chat?.visible,title:app.focus?.spec.title,pid:app.focus?.pid,panes:[...app.panes.values()].map(p=>[p.spec.title,p.pid,p.alive,p.chat?.visible])})") + " expected " + firstPid);
     await js("app.focus.chat.toggle.click()");
     if (!await js("!app.focus.chat.visible && app.focus.screenText().includes('Fake answer') && app.focus.pid === " + firstPid)) throw Error("view switch lost process");
     await until("signed out message", () => js("document.querySelector('#lowerBody').textContent.includes('Not signed in')"));

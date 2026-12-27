@@ -2,6 +2,7 @@
 // It sends the same hook events as the real one, so agent states can be tested. Say "limit", "approve" or "fail" to get that state.
 const fs = require("fs"), readline = require("readline");
 const args = process.argv.slice(2), opt = (n) => args[args.indexOf(n) + 1];
+if (args[0] === "auth" && args[1] === "login") { require("node:fs").writeFileSync(require("node:path").join(process.env.CLAUDE_CONFIG_DIR, ".credentials.json"), "{}"); process.exit(0); }
 if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, subscriptionType: "pro" })); process.exit(0); }
 const id = args.includes("--session-id") ? opt("--session-id") : args.includes("--resume") ? opt("--resume") : "";
 const hooks = args.includes("--settings") ? JSON.parse(fs.readFileSync(opt("--settings"), "utf8")).hooks : {};

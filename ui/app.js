@@ -580,12 +580,14 @@ const app = {
   },
   async addAccount(provider = "claude") {
     const codex = provider === "codex";
+    // Nobody signed in yet: they want to sign in, not name a second account.
+    if ((codex ? this.codexAccounts : this.accounts).length === 1 && (await hex.auth("main", true, provider)).loggedIn === false) return this.signIn(provider, "main");
     const r = await this.form(codex ? "Add a Codex account" : "Add a Claude account", [
-      { name: "name", label: "Short name", placeholder: "work" },
+      { name: "name", label: "Name (optional)", placeholder: "Work" },
       { name: "share", label: codex ? "Share skills, AGENTS.md and config with the main account" : "Share skills, settings, memory and chat history with the main account", type: "checkbox", value: true },
     ], "Create and sign in");
     if (!r) return;
-    const res = await hex.addAccount((r.name || "").toLowerCase(), r.share, provider);
+    const res = await hex.addAccount(r.name, r.share, provider);
     if (res.error) return this.toast(res.error, "bad");
     this[codex ? "codexAccounts" : "accounts"] = await hex.accounts(provider);
     this.fillAccounts();
