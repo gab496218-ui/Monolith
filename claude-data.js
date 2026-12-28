@@ -87,7 +87,27 @@ function sessionContext(dir, id) {
 // Plan usage from the endpoint Claude Code's own /usage screen reads (undocumented, may change), sent with the
 // account's local login to api.anthropic.com only. The token stays in this process and is never logged.
 const cache = new Map(); // the endpoint answers 429 if polled often
-async function usage(dir, force) {
+function sharedUsage(name, file = path.join(path.dirname(SPLIT),"accounts_cache.json")) {
+  if (!name) return null;
+  try {
+    const row = JSON.parse(fs.readFileSync(file,"utf8"))[name === "main" ? "acc2" : name];
+    const at = Math.round(row.at * 1000), now = Date.now();
+    if (!Number.isFinite(at) || at > now || now-at >= 180000) return null;
+    const pick = ({utilization, resets_at}) => Number.isFinite(utilization) && utilization >= 0 &&
+      utilization <= 100 && Date.parse(resets_at)>now ? {utilization,resets_at} : null;
+    const five = pick(row.data.five_hour), week = pick(row.data.seven_day);
+    return five && week ? {five,week,at,shared:true} : null;
+  } catch { return null; } // missing or being replaced
+}
+const inflight = new Map(); // refreshes that overlap share one request per account
+async function usage(dir, force, name, localOnly = false) {
+  const shared = sharedUsage(name);
+  if (shared || localOnly) return shared;
+  if (!inflight.has(dir)) inflight.set(dir, requestUsage(dir).finally(() => inflight.delete(dir)));
+  const result = await inflight.get(dir);
+  return sharedUsage(name) || result;
+}
+async function requestUsage(dir) {
   const hit = cache.get(dir);
   if (hit && (Date.now() < hit.value.retryAt || Date.now() - hit.at < 180000)) return hit.value;
   let value;
@@ -142,4 +162,4 @@ function history(dir) {
   return { claude, shell };
 }
 
-module.exports = { sessions, sessionContext, usage, usageSplit, history, describe, context };
+module.exports = { sharedUsage, sessions, sessionContext, usage, usageSplit, history, describe, context };

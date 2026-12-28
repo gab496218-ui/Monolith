@@ -9,7 +9,7 @@ Free and open source, by HEXOR_8. MONOLITH is unofficial and isn't connected to 
 ## Install
 
 1. Install [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://developers.openai.com/codex/cli), or both.
-2. Download `MONOLITH-Setup-1.0.1.exe` from [Releases](https://github.com/hexor8/monolith/releases) and run it.
+2. Download `MONOLITH-Setup-1.1.0.exe` from [Releases](https://github.com/hexor8/monolith/releases) and run it.
 3. MONOLITH opens on a setup screen. Press **Sign in** next to the tool you use and follow the steps in your browser. If you're already signed in to that tool, press **Open MONOLITH**.
 
 The installer isn't code-signed, so Windows SmartScreen may warn you. Choose **More info → Run anyway** if you trust the download. The release page lists its SHA-256 so you can check the file first.
@@ -30,6 +30,9 @@ Each extra account is a folder in your home folder: `.claude-NAME` or `.codex-NA
 
 ## What it does
 
+- Drag an agent or a group to reorder the list. Right-click for **Move up** and **Move down**.
+- Press the clock above the agents to see recent and recently closed chats. Press it again to go back.
+- Turn on **Settings → Look → Claude colours** for a Claude-style chat and terminal. Your own colours stay saved.
 - Up to four equal panes at once, or split them however you like. Save a layout and open it again later.
 - Shows which Claude agents are working, finished or waiting for your approval.
 - Claude panes can switch between the terminal and an easier-to-read chat view.

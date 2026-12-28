@@ -25,11 +25,16 @@ const app = {
   state: { resumeTrust: [], names: {}, layouts: [], closed: [], usageLog: {}, lower: "usage" },
   historyCache: null, shown: [], sel: 0, authWarned: new Set(),
 
+  outputStyle() {
+    return this.S.claudeStyle ? {...this.S,fgColor:"#ece9e0",userColor:"#b5e6a5",errorColor:"#ff9992",
+      successColor:"#94d99d",warningColor:"#f4c77c",codexColor:"#91ceff"} : this.S;
+  },
   palette(kind) {
-    const a = kind === "codex" ? this.S.codexColor : this.accent();
-    return { background: this.hasBackdrop ? "#00000000" : this.S.bgColor, foreground: this.S.fgColor, cursor: a, cursorAccent: this.S.bgColor, selectionBackground: "#3c3c3c",
-      black: "#1e1e1e", red: this.S.errorColor, green: this.S.successColor, yellow: this.S.warningColor, blue: this.S.codexColor, magenta: "#9d7cd8", cyan: "#56b6c2",
-      white: "#c8c8c8", brightBlack: "#808080", brightRed: a, brightGreen: "#9ee6a8", brightYellow: "#f0d399", brightBlue: "#83b4f8",
+    const S = this.outputStyle();
+    const a = kind === "codex" ? S.codexColor : S.claudeStyle ? "#ffa882" : this.accent();
+    return { background: this.hasBackdrop ? "#00000000" : S.bgColor, foreground: S.fgColor, cursor: a, cursorAccent: S.bgColor, selectionBackground: "#3c3c3c",
+      black: "#1e1e1e", red: S.errorColor, green: S.successColor, yellow: S.warningColor, blue: S.codexColor, magenta: "#9d7cd8", cyan: "#56b6c2",
+      white: "#c8c8c8", brightBlack: S.claudeStyle ? "#b9b4ab" : "#808080", brightRed: a, brightGreen: "#9ee6a8", brightYellow: "#f0d399", brightBlue: "#83b4f8",
       brightMagenta: "#b398e3", brightCyan: "#7fd0da", brightWhite: "#ffffff" };
   },
 
@@ -481,6 +486,7 @@ const app = {
     });
   },
   reviewNext() {
+    this.showRecent = false;
     const waiting = [...this.panes.values()].filter(p => p.state === "approval");
     if (!waiting.length) return;
     const target = waiting[(waiting.indexOf(this.focus) + 1) % waiting.length];
@@ -676,6 +682,7 @@ const app = {
   // ================================================================ side panel: agents on top, usage / system below
   renderSideSoon() { if (this.S?.sidebar) { cancelAnimationFrame(this.sideRaf); this.sideRaf = requestAnimationFrame(() => this.renderSide()); } },
   renderSide() {
+    if (this.dragging) return;
     if (!this.S.sidebar) return;
     $("#lower").classList.toggle("summary", this.studio && !this.expandedLower);
     if (this.studio && !this.expandedLower) this.renderOverview();
@@ -742,11 +749,11 @@ const app = {
     const rows = [["5 hours","five"],["Weekly","week"]].map(([label,k]) => {
       const reading = !u.error && u[k];
       const reset = reading?.resets_at || (cached && last?.[k+"Reset"]);
-      const m = this.meter(label, reading?.utilization ?? (cached ? last?.[k] : null));
+      const m = this.meter(label, Date.parse(reset)<=Date.now() ? null : reading?.utilization ?? (cached ? last?.[k] : null));
       if (reset && Date.parse(reset) > Date.now()) m.firstChild.firstChild.after(h("span", {textContent:resetsIn(reset).replace("resets in ","")+" left"}));
       return m;
     });
-    const status = u.error === "HTTP 429" ? "Rate limited" : u.error;
+    const status = u.error === "HTTP 429" ? "Rate limited" : u.error || (at && Date.now()-at>=180000 ? "Last read "+ago(at)+" ago" : "");
     put($("#limits"), ...rows, status ? h("div", {className:"small muted", textContent:status + (cached && at ? " · cached" : "")}) : null);
     this.renderTotals();
   },
@@ -765,6 +772,62 @@ const app = {
     return h("div", { className: "meter" }, h("div", {}, h("span", { textContent: label }), h("span", { className: "num", textContent: `${Math.round(pct)}%` })), h("i", {}, bar, out), split ? h("span", { className: "split" }, h("span", { textContent: `This PC ≈ ${Math.round(split.here)}%` }), h("span", { textContent: `Not this PC ≈ ${Math.round(split.elsewhere)}%` })) : null, note ? h("span", { className: "note", textContent: note }) : null);
   },
 
+  reorder(w, id, to) {
+    if (!this.workspaces.includes(w)) return;
+    if (id) {
+      const ids = Layout.ids(w.tree), next = Layout.moved(ids, ids.indexOf(id), to);
+      w.tree = Layout.remap(w.tree, Object.fromEntries(ids.map((k,i) => [k,next[i]])));
+      this.layout(w);
+    } else this.workspaces = Layout.moved(this.workspaces,this.workspaces.indexOf(w),to);
+    this.changed();
+  },
+  moveItems(w,id) {
+    const i = id ? Layout.ids(w.tree).indexOf(id) : this.workspaces.indexOf(w);
+    const n = id ? Layout.ids(w.tree).length : this.workspaces.length;
+    return [[-1,"Move up"],[1,"Move down"]].filter(([d])=>i+d>=0 && i+d<n)
+      .map(([d,label])=>[label,()=>this.reorder(w,id,i+d)]);
+  },
+  beginMove(e,w,id) {
+    if (e.button || e.target.closest(".atools,.adetail") || this.dragging) return;
+    const el = e.currentTarget, box = $("#agentsBody");
+    const group = el.closest(".wsgroup");
+    const items = [...(id ? group.querySelectorAll(".agent") : box.querySelectorAll(".wsgroup"))];
+    const from = items.indexOf(id ? el : group);
+    if (from < 0 || items.length < 2) return;
+    const events = new AbortController(), opts = {capture:true,signal:events.signal};
+    let line, to = from, moved = false;
+    this.dragging = true;
+    const end = drop => {
+      events.abort();
+      line?.remove();
+      this.dragging = false;
+      if (moved) {
+        const prevent = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+        window.addEventListener("click",prevent,{once:true,capture:true});
+        setTimeout(()=>window.removeEventListener("click",prevent,true),0);
+        if (drop && to !== from) this.reorder(w,id,to);
+      }
+      this.renderSideSoon();
+    };
+    window.addEventListener("pointermove", ev => {
+      if (!moved && Math.hypot(e.clientX-ev.clientX,e.clientY-ev.clientY)<5) return;
+      moved = true;
+      ev.preventDefault();
+      const y = ev.clientY, bounds = box.getBoundingClientRect();
+      if (y < bounds.top+22) box.scrollTop -= 12;
+      if (y > bounds.bottom-22) box.scrollTop += 12;
+      const rects = items.map(item=>item.getBoundingClientRect());
+      const slot = rects.filter(r=>y>r.top+r.height/2).length;
+      to = slot - Number(slot>from);
+      line ??= h("div",{className:"dropLine"});
+      Object.assign(line.style,{left:rects[0].left+"px",width:rects[0].width+"px",top:(rects[slot]?.top ?? rects.at(-1).bottom)+"px"});
+      document.body.append(line);
+    }, opts);
+    window.addEventListener("pointerup",ev=>end(box.contains(document.elementFromPoint(ev.clientX,ev.clientY))),opts);
+    window.addEventListener("pointercancel",()=>end(false),opts);
+    window.addEventListener("blur",()=>end(false),{signal:events.signal});
+    window.addEventListener("keydown",ev=>{if(ev.key==="Escape"){ev.stopImmediatePropagation();end(false);}},opts);
+  },
   agentCard(p, n) {
     const s = p.spec, open = this.openCard === p.uid;
     const label = p.done ? "Finished · New" : !this.S.classic && p.state === "waiting" && !p.finished ? "Ready" : p.statusLabel;
@@ -785,6 +848,7 @@ const app = {
       this.renderSide();
     };
     const card = h("div", { className: `agent ${p === this.focus ? "on" : ""} ${open ? "open" : ""}`, dataset: { uid: p.uid, kind: s.kind, state: p.el.dataset.state }, tabIndex: 0, role: "button", ariaExpanded: String(open),
+      onpointerdown: e => this.beginMove(e,this.wsOf(p),Layout.ids(this.wsOf(p).tree).length>1 ? p.uid : null),
       title: "Click to focus · Double-click or Space for details",
       onclick: (e) => {
         if (e.target.closest(".atools, .adetail")) return;
@@ -800,6 +864,7 @@ const app = {
         e.preventDefault();
         const group = this.wsOf(p);
         this.menu(card, [
+          ...this.moveItems(group,Layout.ids(group.tree).length>1 ? p.uid : null),
           ...(group && Layout.ids(group.tree).length > 1 ? [["Separate", () => this.separate(group)]] : []),
           [open ? "Hide details" : "Show details", details],
           ["Rename", () => this.renamePane(p)], ["Restart", () => this.restartPane(p)],
@@ -833,35 +898,48 @@ const app = {
     const all = [...this.panes.values()], live = all.filter((p) => p.alive), needs = all.filter((p) => p.state === "approval" || (p.state === "waiting" && p.done)).length;
     const approvals = all.filter(p => p.state === "approval");
     const jump = () => this.reviewNext();
+    const history = ibtn("clock", "Recent and recently closed", () => {
+      this.showRecent = !this.showRecent;
+      this.renderSide();
+      $("#recentToggle")?.focus();
+      if (this.showRecent) this.refreshHome();
+    }, "icon sm");
+    history.id = "recentToggle";
+    history.setAttribute("aria-pressed", String(!!this.showRecent));
     const head = h("div", { className: "sidehead" },
       h("div", {}, h("h2", { textContent: this.S.classic
         ? `${live.length} agent${live.length === 1 ? "" : "s"} running` : `Agents  ·  ${all.length}` }),
         needs ? h("p", { className:"warnline", textContent:`${needs} waiting for you` }) : null),
-      !this.S.classic && approvals.length ? h("button", { className: "review", textContent: `Review ${approvals.length}`, title: "Go to next approval", onclick: jump }) : null,
+      (!this.S.classic || this.showRecent) && approvals.length ? h("button", { className: "review", textContent: `Review ${approvals.length}`, title: "Go to next approval", onclick: jump }) : null,
       h("span", { className: "grow" }),
-      live.length ? ibtn("stop", "Stop all agents", () => this.stopAll(), "icon sm danger-i") : null,
+      history, !this.showRecent && live.length ? ibtn("stop", "Stop all agents", () => this.stopAll(), "icon sm danger-i") : null,
       ibtn("plus", "New agent (Ctrl+T)", () => this.show(null), "icon sm"));
     const groups = this.workspaces.map((w, i) => {
       const ids = Layout.ids(w.tree), cards = ids.map((id) => this.agentCard(this.panes.get(id), i + 1));
       if (ids.length === 1) return h("div", { className: `wsgroup ${w === this.active ? "on" : ""}` }, cards);
       return h("div", { className: `wsgroup multi ${w === this.active ? "on" : ""}` },
-        h("button", { className: "wslabel", textContent: this.S.classic ? `${this.wsName(w)} · ${ids.length} panes` : `${w.renamed ? w.name : "Workspace " + (i + 1)}  ·  ${ids.length} panes`, title: "Double-click to rename · Right-click to separate", oncontextmenu: e => {
+        h("button", { className: "wslabel", onpointerdown:e=>this.beginMove(e,w,null), textContent: this.S.classic ? `${this.wsName(w)} · ${ids.length} panes` : `${w.renamed ? w.name : "Workspace " + (i + 1)}  ·  ${ids.length} panes`, title: "Double-click to rename · Right-click to separate", oncontextmenu: e => {
           e.preventDefault();
-          this.menu(e.currentTarget, [["Separate", () => this.separate(w)], ["Rename group", () => this.renameWorkspace(w)]]);
+          this.menu(e.currentTarget, [...this.moveItems(w,null), ["Separate", () => this.separate(w)], ["Rename group", () => this.renameWorkspace(w)]]);
         }, onclick: () => this.show(w), ondblclick: () => this.renameWorkspace(w) }), cards);
     });
-    const closed = this.state.closed.slice(0, 8).map((c) => h("button", { className: "item", title: c.cwd, onclick: () => this.resume(c) },
+    if (!this.showRecent) {
+      put(el, head, ...(groups.length ? groups : [h("p", { className:"muted empty", textContent:"No agents yet. Press + or Ctrl+T to start one." })]));
+      return;
+    }
+    const reopen = s => { this.showRecent = false; this.renderSide(); this.resume(s); };
+    const closed = this.state.closed.slice(0, 8).map((c) => h("button", { className: "item", title: c.cwd, onclick: () => reopen(c) },
       h("span", { textContent: c.title }), h("span", { className: "muted", textContent: `${c.account} · ${ago(c.at)}` })));
-    const det = closed.length ? h("details", { className: "closed", open: !!this.closedOpen, ontoggle: (e) => (this.closedOpen = e.target.open) }, h("summary", { textContent: `Recently closed (${this.state.closed.length})` }), closed) : null;
-    const recent = this.studio && this.active ? (this.sessionList || []).filter(s => !all.some(p => p.spec.sessionId === s.id)).slice(0,3) : [];
+    const recent = (this.sessionList || []).filter(s => !all.some(p => p.spec.sessionId === s.id)).slice(0,12);
     const links = recent.map(s => {
-      const b = ibtn("clock", "Resume", () => this.resume(s), "recentLink");
+      const b = ibtn("clock", "Resume", () => reopen(s), "recentLink");
       b.append(h("span", {textContent:s.title}));
       b.title = s.cwd;
       return b;
     });
-    put(el, head, ...(groups.length ? groups : [h("p", { className: "muted empty", textContent: "No agents yet. Press + or Ctrl+T to start one." })]), det,
-      links.length ? h("h2", {className:"recentTitle",textContent:"Recent"}) : null, ...links);
+    const section = (name, items) => [h("h2", {className:"recentTitle", textContent:name}),
+      ...(items.length ? items : [h("p",{className:"muted empty",textContent:"Nothing here yet."})])];
+    put(el, head, ...section("Recent", links), ...section("Recently closed", closed));
   },
   async renderContext(el, p) {
     const c = await hex.context(p.spec.account, p.spec.sessionId);
@@ -879,11 +957,11 @@ const app = {
         const saved = stale ? last?.[key] : null;
         const reading = u.error && !stale ? null : u[key];
         const reset = reading?.resets_at || (stale && last?.[key + "Reset"]);
-        return this.meter(label, reading?.utilization ?? saved, reset && Date.parse(reset) > Date.now() ? resetsIn(reset) : "", reading ? u.split?.[split] : null);
+        return this.meter(label, Date.parse(reset)<=Date.now() ? null : reading?.utilization ?? saved, reset && Date.parse(reset) > Date.now() ? resetsIn(reset) : "", reading ? u.split?.[split] : null);
       });
       const at = stale && (u.at || last?.t);
       const retry = u.retryAt > Date.now() ? " · retry in " + Math.ceil((u.retryAt - Date.now()) / 60000) + "m" : "";
-      const status = u.error === "HTTP 429" ? "Rate limited" + retry : u.error;
+      const status = u.error === "HTTP 429" ? "Rate limited" + retry : u.error || (u.at && Date.now()-u.at>=180000 ? "Last read "+ago(u.at)+" ago" : "");
       const week = u.split?.seven_day;
       return h("div", { className: "acard" },
         h("div", { className: "arow" }, h("b", { textContent: a }), a === this.S.account ? h("span", { className: "achip", textContent: "new agents" }) : null, h("span", { className: "grow" }),
@@ -902,11 +980,17 @@ const app = {
       title: "Email comes from `claude auth status`. The 5-hour and weekly numbers come from the endpoint Claude's /usage screen reads; it is not a documented API." }), h("span", { className: "grow" }),
     h("button", { className: "ghost sm", textContent: "Refresh", onclick: () => this.refreshUsage(true) }), h("button", { className: "ghost sm", textContent: "+ Account", onclick: () => this.addAccount() })));
   },
-  async refreshUsage(force, quiet = false) {
+  async refreshUsage(force, quiet = false, quick = false) {
     if (force && !quiet) this.toast("Refreshing accounts…");
-    this.accounts = await hex.accounts();
+    if (!quick) this.accounts = await hex.accounts();
     await Promise.all(this.accounts.map(async (a) => {
-      const [auth, u] = await Promise.all([hex.auth(a, force), hex.usage(a, force)]);
+      const previous = this.usageInfo[a];
+      const localOnly = quick && !previous?.shared;
+      const [auth, u] = await Promise.all([quick ? this.authInfo[a] || {} : hex.auth(a, force), hex.usage(a, force, localOnly)]);
+      if (!u || (quick && this.usageInfo[a] !== previous)) return;
+      if (u.error && !u.expired && u.error !== "Not signed in" && previous?.at > (u.at || 0))
+        Object.assign(u,{at:previous.at, five:previous.five, week:previous.week});
+      for (const key of ["five","week"]) if (Date.parse(u[key]?.resets_at)<=Date.now()) delete u[key];
       this.authInfo[a] = auth; this.usageInfo[a] = { split: this.usageInfo[a]?.split, ...u };
       if (this.state.usageLog[a] && (auth.loggedIn === false || u.expired)) { // worked before, so this is news
         const key = `${a}:${new Date().toDateString()}`;
@@ -920,11 +1004,14 @@ const app = {
     }));
     hex.publishUsage(this.accounts.map((a) => {
       const u = this.usageInfo[a] || {};
-      return { name: a, five: u.five?.utilization, fiveResets: u.five?.resets_at, week: u.week?.utilization, weekResets: u.week?.resets_at,
+      const current = (w) => (Date.parse(w?.resets_at) <= Date.now() ? null : w);
+      const five = current(u.five), week = current(u.week);
+      return { name: a, five: five?.utilization, fiveResets: five?.resets_at, week: week?.utilization, weekResets: week?.resets_at,
         loggedIn: this.authInfo[a]?.loggedIn, error: u.error ? String(u.error) : null };
     }));
     this.changed();
-    const known = this.accounts.filter((a) => this.usageInfo[a].at && this.usageInfo[a].week);
+    if (quick) return;
+    const known = this.accounts.filter((a) => this.usageInfo[a]?.at && this.usageInfo[a].week);
     const splits = await hex.usageSplit(Object.fromEntries(known.map((a) => {
       const u = this.usageInfo[a];
       return [a, { five_hour: u.five, seven_day: u.week, at: u.at / 1000 }];
@@ -1133,6 +1220,7 @@ const app = {
     root.setProperty("--side-w", `${S.sideWidth}px`);
     root.setProperty("--side-split", S.sideSplit);
     document.body.classList.toggle("side-left", S.sideLeft);
+    document.body.classList.toggle("claudeStyle", S.claudeStyle);
     document.body.classList.toggle("classic", S.classic);
     document.body.classList.toggle("studio", this.studio);
     document.body.classList.toggle("quiet-headers", S.quietHeaders && !S.classic);
@@ -1149,7 +1237,7 @@ const app = {
     this.S = saved;
     const switched = document.body.classList.contains("has-background") !== this.hasBackdrop;
     this.applyBackground();
-    if (switched || ["colorOutput", "matchColors", "userColor", "lineHeight", "codexColor", "successColor", "warningColor", "errorColor", "theme", "accentColor", "fontSize", "fontFamily", "fgColor", "bgColor"].some((k) => k in patch)) {
+    if (switched || ["claudeStyle", "colorOutput", "matchColors", "userColor", "lineHeight", "codexColor", "successColor", "warningColor", "errorColor", "theme", "accentColor", "fontSize", "fontFamily", "fgColor", "bgColor"].some((k) => k in patch)) {
       for (const p of this.panes.values()) p.applySettings();
     }
     this.renderBar();
@@ -1452,6 +1540,7 @@ addEventListener("keydown", (e) => {
   app.refreshChips();
   app.refreshUsage(false);
   setInterval(() => app.refreshUsage(false), 300000);
+  setInterval(() => app.refreshUsage(false,true,true), 45000);
   setInterval(() => { if (app.S.sidebar && !document.hidden && !$("#side").contains(document.activeElement)) app.renderSide(); }, 5000);
   app.pollSystem();
   app.renderSide();

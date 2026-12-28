@@ -5,6 +5,9 @@ const { trees } = require("./lib/resources");
 const accounts = require("./lib/accounts");
 const { summarize } = require("./lib/hooks");
 
+assert.deepStrictEqual(L.moved([1,2,3],0,2),[2,3,1]);
+assert.deepStrictEqual(L.moved([1,2,3],2,0),[3,1,2]);
+assert.deepStrictEqual(L.moved([1,2],1,2),[1,2]);
 // claude-data
 const lines = (...a) => a.map((o) => JSON.stringify(o)).join("\n");
 const head = lines({ type: "user", isMeta: true, cwd: "C:\\x", message: { content: "skip" } },
@@ -162,8 +165,34 @@ if (require("node:fs").existsSync(".git")) {
 async function testUsageCache() {
   const fs = require("node:fs"), {usage} = require("./claude-data");
   const read = fs.readFileSync, request = global.fetch;
+  const {sharedUsage} = require("./claude-data");
+  const path = require("node:path");
+  const file = path.join(__dirname,".sandbox","cache-test","accounts_cache.json");
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  assert.equal(sharedUsage("main",file+".absent"),null);
+  fs.writeFileSync(file,"{");
+  assert.equal(sharedUsage("main",file),null);
+  const window = {utilization:34,resets_at:new Date(Date.now()+600000).toISOString(),extra:"drop"};
+  const row = {at:Date.now()/1000,data:{five_hour:window,seven_day:window}};
+  const saveRow = () => fs.writeFileSync(file,JSON.stringify({acc2:row}));
+  saveRow();
+  assert.deepEqual(sharedUsage("main",file).five,{utilization:34,resets_at:window.resets_at});
+  assert.equal(sharedUsage("acc1",file),null);
+  row.at -= 200; saveRow(); assert.equal(sharedUsage("main",file),null);
+  row.at += 200; window.resets_at = new Date(0).toISOString(); saveRow();
+  assert.equal(sharedUsage("main",file),null);
   let signedIn = false, calls = 0;
   try {
+    window.resets_at = new Date(Date.now()+600000).toISOString();
+    fs.readFileSync = () => JSON.stringify({acc2:row});
+    global.fetch = async () => { throw Error("Unexpected network call"); };
+    assert.equal((await usage("fixture",true,"main")).five.utilization,34);
+    // Overlapping refreshes share one request.
+    let requests = 0;
+    fs.readFileSync = () => JSON.stringify({claudeAiOauth:{accessToken:"fake"}});
+    global.fetch = async () => { requests++; await new Promise(r => setTimeout(r,20)); return {ok:true,json:async()=>({five_hour:{utilization:7}})}; };
+    const many = await Promise.all(Array.from({length:30},() => usage("many",true)));
+    assert.ok(requests === 1 && many.every(u => u.five.utilization === 7));
     // Pure in-memory account. No credential file, login or remote requests.
     fs.readFileSync = () => JSON.stringify(signedIn ? {claudeAiOauth:{accessToken:"fake"}} : {});
     global.fetch = async () => ++calls===1 ? {ok:true,json:async()=>({five_hour:{utilization:18}})} : {ok:false,status:429};

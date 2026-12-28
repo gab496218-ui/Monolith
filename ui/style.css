@@ -503,3 +503,21 @@ body.no-motion *, body.no-motion *::before, body.no-motion *::after { animation:
   border:1px solid var(--line); border-radius:7px; background:var(--panel); color:var(--accent); font-size:12px; }
 .rememberTrust:hover { background:var(--el2); }
 #trustList { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:12px; padding:4px 0 8px 20px; }
+
+#recentToggle[aria-pressed=true] { color:var(--accent); background:var(--el); }
+.recentLink { display:flex; align-items:center; gap:6px; width:100%; text-align:left; }
+.recentLink span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+
+.dropLine { position:fixed; z-index:80; height:2px; background:var(--accent); pointer-events:none; }
+.agent, .wslabel { user-select:none; }
+
+.claudeStyle .chatlog {
+  --text:#ece9e0; --accent:#ffa882; --provider:#ffa882; --muted:#bdb9af;
+  --you:#b5e6a5; --codex:#91ceff; --ok:#94d99d; --bad:#ff9992; --warn:#f4c77c;
+  color:var(--text);
+}
+.claudeStyle .chatlog :is(h1,h2,h3,h4,h5,h6,.prose strong) { color:#ffcfab; }
+.claudeStyle .chatlog :is(a,.link) { color:#91ceff; text-decoration:underline; }
+.claudeStyle .chatlog .literal { color:#dad0ff; }
+.claudeStyle .chatlog :is(.added,.added *) { color:var(--ok); }
+.claudeStyle .chatlog :is(.removed,.removed *) { color:var(--bad); }

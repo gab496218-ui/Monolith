@@ -221,7 +221,7 @@ class Pane {
     if (!this.marks || this.colorTimer) return;
     this.colorTimer = setTimeout(() => {
       this.colorTimer = null;
-      const t = this.term, b = t.buffer.active, S = this.app.S;
+      const t = this.term, b = t.buffer.active, S = this.app.outputStyle();
       const wanted = new Map();
       if (S.colorOutput || S.matchColors) {
         let color;
@@ -243,7 +243,7 @@ class Pane {
             const cell = x < t.cols ? line.getCell(x) : null;
             const user = S.matchColors && cell?.isBgRGB() && cell.getBgColor() === 0x16200f;
             const role = user || color === S.userColor;
-            const white = role && (cell?.isFgPalette() && [7,15].includes(cell.getFgColor()) ||
+            const white = !S.claudeStyle && role && (cell?.isFgPalette() && [7,15].includes(cell.getFgColor()) ||
               cell?.isFgRGB() && [0xffffff,0xeeeeee].includes(cell.getFgColor()));
             const next = cell && (cell.isFgDefault() || white) && !cell.isInverse() ? (user ? S.userColor : color) : null;
             if (next !== current) {

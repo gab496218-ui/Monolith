@@ -47,7 +47,13 @@
       && Array.isArray(n.sizes) && n.sizes.length === n.kids.length && n.kids.every((k) => valid(k, depth + 1));
   }
 
-  const api = { leaf, ids, split, remove, preset, remap, valid, norm };
+  function moved(items, from, to) {
+    const copy = items.slice();
+    if (from >= 0 && to >= 0 && from < copy.length && to < copy.length)
+      copy.splice(to, 0, ...copy.splice(from, 1));
+    return copy;
+  }
+  const api = { moved, leaf, ids, split, remove, preset, remap, valid, norm };
   if (typeof module !== "undefined") module.exports = api;
   else root.Layout = api;
 })(this);

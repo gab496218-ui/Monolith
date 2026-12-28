@@ -16,7 +16,7 @@ const DEFAULTS = {
   codexFullAccess: false, bypass: false, matchColors: true, userColor: "#d9f99d", copyOnSelect: true, autoResume: false, sidebar: true,
   notifyDone: true, notifyApproval: true, notifyError: true, recentDirs: [],
   accentColor: "", fgColor: "#eeeeee", bgColor: "#0a0a0a", panelColor: "#141414",
-  colorOutput: true, defaultView: "terminal", chatSize: 15, lineHeight: 1.15, expandTools: false, chatMono: false,
+  claudeStyle: false, colorOutput: true, defaultView: "terminal", chatSize: 15, lineHeight: 1.15, expandTools: false, chatMono: false,
   codexColor: "#7dd3fc", successColor: "#7fd88f", errorColor: "#f08087", warningColor: "#e5c07b",
   quietHeaders: true, animations: true, uiScale: 100,
   askNames: true, studio: true, classic: false, sideWidth: 258, sideLeft: true, sideSplit: 0.6,
@@ -203,7 +203,7 @@ app.whenReady().then(() => {
     if (typeof on === "boolean") app.setLoginItemSettings({ openAtLogin: on });
     return app.getLoginItemSettings().openAtLogin;
   });
-  ipcMain.handle("usage", (_e, name, force) => data.usage(account(name).dir, force));
+  ipcMain.handle("usage", (_e, name, force, localOnly) => data.usage(account(name).dir, force, name, localOnly));
   ipcMain.handle("usage:split", (_e, limits) => data.usageSplit(limits));
   ipcMain.handle("sessions", (_e, name) => data.sessions(account(name).dir, 60));
   ipcMain.handle("context", (_e, name, id) => data.sessionContext(account(name).dir, id));

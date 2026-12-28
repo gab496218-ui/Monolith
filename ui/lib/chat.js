@@ -216,11 +216,16 @@ function inlineText(node,text) {
 }
 
 function codeBlock(text,language) {
-  const code = h("code");
-  const tokens = text.split(/(\b(?:const|let|return|if|else|function|def|class|import|true|false|null|async|await)\b|"[^"\n]*"|'[^'\n]*'|\b\d+\b)/g);
-  tokens.forEach((token,i)=>code.append(i%2 ? h("span",{
+  const code = h("code"), diff = /^(diff|patch)$/i.test(language) || /^@@ .+ @@/m.test(text);
+  for (const line of text.split(/(?<=\n)/)) {
+    const kind = !diff ? "" : /^[+]/.test(line) ? "added" : /^-/.test(line) ? "removed" : "";
+    const parent = kind ? h("span",{className:kind}) : code;
+    if (kind) code.append(parent);
+    const tokens = line.split(/(\b(?:const|let|return|if|else|function|def|class|import|true|false|null|async|await|from|for|while|var|void|int|float|bool|new|public|private|static|yield|try|catch|throw|export|switch|case|struct|include|None|True|False)\b|"[^"\n]*"|'[^'\n]*'|\b\d+\b)/g);
+    tokens.forEach((token,i)=>parent.append(i%2 ? h("span",{
     className:/^["']/.test(token) ? "literal" : "keyword", textContent:token
-  }) : token));
+    }) : token));
+  }
   const copy = h("button",{type:"button",textContent:"Copy",ariaLabel:"Copy code",onclick:()=>{
     hex.clipWrite(text);
     copy.textContent = "Copied";

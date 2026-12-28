@@ -213,6 +213,12 @@ else {
       await until("naming complete", () => js("!document.querySelector('[data-agent-name]')"));
     };
     await setup({js,shot,until});
+    async function clickControl(selector) {
+      const pos = await js("(() => {const b=document.querySelector("+JSON.stringify(selector)+"),r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return b.contains(document.elementFromPoint(x,y)) && getComputedStyle(b).webkitAppRegion!=='drag' ? {x,y}:null})()");
+      if (!pos) throw Error("Unreachable header button "+selector);
+      for (const type of ["mousePressed","mouseReleased"]) await cdp("Input.dispatchMouseEvent",{type,...pos,button:"left",clickCount:1});
+      await until("menu opened",()=>js("!!$('#menu button')"));
+    }
     await shot("1-home");
     if (!await js("!$('#breadcrumb') && !$('#where').offsetWidth && $('#more').getBoundingClientRect().left < 12")) throw Error("Studio menu should replace the breadcrumb");
     if (!await js("app.studio && $('#studioNav').offsetWidth && $('#overview').offsetHeight && $('#side').getBoundingClientRect().left === 0")) throw Error("missing Studio navigation");
@@ -299,6 +305,15 @@ else {
     await js("app.apply({surfaceTransparency:82,videoDim:65,videoBlur:0})");
     await until("Studio landscape",()=>js("$('#bgimage').naturalWidth===1440"));
     await shot("studio-chat");
+    await js("window.oldLook=(({bgColor,fgColor,errorColor,claudeStyle})=>({bgColor,fgColor,errorColor,claudeStyle}))(app.S);app.apply({claudeStyle:true})");
+    await shot("claude-dark");
+    await js("app.apply({bgColor:'#0c1f05',fgColor:'#d4ff00',errorColor:'#000000'})");
+    if(!await js("document.body.classList.contains('claudeStyle') && app.palette('codex').foreground==='#ece9e0' && getComputedStyle($('.chatlog')).color==='rgb(236, 233, 224)'")) throw Error("Claude colours missing");
+    await shot("claude-green");
+    if(!await js("codeBlock('- one\\n- two','yaml').querySelectorAll('.removed').length===0 && codeBlock('-a\\n+b','diff').querySelectorAll('.removed,.added').length===2")) throw Error("Diff colours outside diffs");
+    await js("app.apply({claudeStyle:false})");
+    if(!await js("app.palette('claude').foreground==='#d4ff00' && app.S.errorColor==='#000000'")) throw Error("Lost custom colours");
+    await js("app.apply(window.oldLook)");
     await js("$('.focus .reader [data-a=terminal]').click()");
     await sleep(800); // the resize makes ConPTY repaint, which would erase text written before it
     await js("new Promise(done => app.focus.term.write('\\r\\n\\x1b[2mDim recap   \\x1b[0m\\x1b[48;2;22;32;15mMarked\\x1b[0m\\r\\n',done))");
@@ -312,7 +327,11 @@ else {
     })()`));
     await js("$('.focus .reader [data-a=chat]').click()");
     await js("app.apply({backgroundType:'video',videoOn:false,videoDim:80,videoBlur:6,surfaceTransparency:76})");
-    if (!await js("$('.focus .reader [data-a=chat]').getAttribute('aria-pressed')==='true' && !$('#attention').hidden && $('.recentLink').offsetWidth")) throw Error("missing Studio controls");
+    if (!await js("$('.focus .reader [data-a=chat]').getAttribute('aria-pressed')==='true' && !$('#attention').hidden && !$('.recentLink') && $('#recentToggle').offsetWidth")) throw Error("missing Studio controls");
+    await js("$('#recentToggle').click()");
+    await until("history only with approval",()=>js("!$('.agent') && !!$('.recentLink') && !!$('.sidehead .review')"));
+    await shot("history");
+    await js("$('#recentToggle').click()");
     await js("$('.focus .reader [data-a=terminal]').click(); $('.focus .reader [data-a=chat]').click()");
     if (!await js("app.focus.chat.visible && app.focus.pid === " + firstPid)) throw Error("Studio reader changed process: " + await js("JSON.stringify({visible:app.focus?.chat?.visible,title:app.focus?.spec.title,pid:app.focus?.pid,panes:[...app.panes.values()].map(p=>[p.spec.title,p.pid,p.alive,p.chat?.visible])})") + " expected " + firstPid);
     await js("app.focus.chat.toggle.click()");
@@ -335,7 +354,8 @@ else {
     await js("app.apply({studio:true}); app.renderSide()");
     if (!await js("$('#limits').textContent.includes('61%') && $('#systemTotals').textContent.includes('RAM')")) throw Error("missing Studio totals");
     await js("app.openPalette()"); await shot("3-commands"); await js("document.querySelector('#palette').close()");
-    await js("document.querySelector('#more').click(); document.querySelector('#menu button:last-child').click()");
+    await clickControl('#more');
+    await js("document.querySelector('#menu button:last-child').click()");
     await shot("4-settings");
     await js("document.querySelectorAll('#pages button')[1].click()"); await shot("4a-views");
     if (!await js("document.querySelector('#pages button:last-child').click(); document.querySelector('[name=codexFullAccess]').offsetWidth > 0")) throw Error("missing Codex settings");
@@ -366,7 +386,8 @@ else {
     const original = await processes();
     await (await import("./background.mjs")).testBackground({js,cdp,shot,until,box});
     if ((await processes()).join() !== original.join()) throw Error("Background restarted an agent");
-    await js("$('#arrange [data-count=\"4\"]').click(); document.querySelector('#menu button:last-child').click()");
+    await clickControl('#arrange [data-count="4"]');
+    await js("document.querySelector('#menu button:last-child').click()");
     await nameAgents("Review", "Docs");
     await until("four mixed panes", () => js("Layout.ids(app.active.tree).map(id=>app.panes.get(id)).filter(p=>p.screenText().includes('Fake')).length === 4"));
     const checkGrid = async () => {
@@ -379,7 +400,21 @@ else {
     };
     await js("hex.write(app.focus.uid, 'approve this\\r')");
     await until("grid approval", () => js("app.focus.state === 'approval'"));
-    await shot("7-grid"); await checkGrid();
+    await shot("7-grid");
+    async function dragFirst() {
+      const points = await js(`[...document.querySelectorAll(".wsgroup.on .agent")].slice(0,2).map((el,i)=>{
+        const r=el.getBoundingClientRect(); return {x:r.left+24,y:r.top+r.height*(i?0.78:0.45)};
+      })`);
+      const before=await js("Layout.ids(app.active.tree)");
+      await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...points[0],button:"left",buttons:1,clickCount:1});
+      await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",...points[1],buttons:1});
+      await js("app.renderSide()");
+      await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...points[1],button:"left",clickCount:1});
+      await until("drag reorder",()=>js("Layout.ids(app.active.tree)[0]==='"+before[1]+"' && !app.dragging"));
+      await sleep(80);
+    }
+    await js("$('#agentsBody').scrollTop=0");
+    await dragFirst(); await dragFirst(); await checkGrid();
     await js("app.apply({animations:false})");
     if (!await js("getComputedStyle(app.focus.el.querySelector('.send')).transitionDuration==='0s'")) throw Error("Motion preference ignored");
     if (await js("matchMedia('(hover:hover) and (pointer:fine)').matches")) {
