@@ -91,7 +91,26 @@
     <nav id="pages" aria-label="Settings sections"></nav>
     <fieldset>
       <legend>Look</legend>
-      <label class="check"><input name="claudeStyle" type="checkbox"> Claude colours for Chat and Terminal</label>
+      <label>Claude terminal colours
+        <select name="claudeTerminal" aria-describedby="terminalHelp">
+          <option value="native">Claude default</option>
+          <option value="legacy">MONOLITH 1.1</option>
+          <option value="custom">Custom palette</option>
+        </select>
+      </label>
+      <p class="fine" id="terminalHelp"></p>
+      <div id="terminalEditor" hidden>
+        <div id="terminalSample" aria-label="Sample terminal text"></div>
+        <div id="terminalSwatches"></div>
+        <div class="paletteTools">
+          <span class="fine">Choose a swatch to edit its colour.</span>
+          <button type="button" id="resetTerminal" class="ghost sm">Reset palette</button>
+        </div>
+      </div>
+      <div id="legacyOptions" hidden>
+        <label class="check"><input name="matchColors" type="checkbox"> Match Claude to the accent and highlight my messages</label>
+      </div>
+      <label class="check"><input name="claudeStyle" type="checkbox"> Warm colours for Chat and other terminals</label>
       <label class="check"><input name="studio" type="checkbox"> Studio workspace</label>
       <label>Interface scale
         <select name="uiScale">
@@ -108,12 +127,11 @@
       <label>Panels <input name="panelColor" type="color"></label>
       <label>Font <input name="fontFamily"></label>
       <label>Font size <input name="fontSize" type="number" min="9" max="28"></label>
-      <label class="check"><input name="matchColors" type="checkbox"> Claude follows the accent, and your messages use your colour</label>
     </fieldset>
     <fieldset>
       <legend>Views</legend>
       <label>Open new agents in <select name="defaultView"><option value="terminal">Terminal</option><option value="chat">Chat</option></select></label>
-      <label class="check"><input name="colorOutput" type="checkbox"> Highlight prompts, diffs, warnings and results</label>
+      <label class="check"><input name="colorOutput" type="checkbox"> Highlight prompts and results in Codex and MONOLITH 1.1 terminals</label>
       <label>Chat font size <input name="chatSize" type="number" min="11" max="28"></label>
       <label>Terminal line height <input name="lineHeight" type="number" min="1" max="1.6" step="0.05"></label>
       <label class="check"><input type="checkbox" name="chatMono"> Use terminal font for chat</label>
@@ -187,10 +205,12 @@
 <script src="../node_modules/@xterm/addon-clipboard/lib/addon-clipboard.js"></script>
 <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
 <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+<script src="lib/terminal-colors.js"></script>
 <script src="lib/layout.js"></script>
 <script src="lib/chat.js"></script>
 <script src="lib/resume-trust.js"></script>
 <script src="pane.js"></script>
+<script src="lib/manager.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

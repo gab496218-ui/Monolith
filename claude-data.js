@@ -99,12 +99,13 @@ function sharedUsage(name, file = path.join(path.dirname(SPLIT),"accounts_cache.
     return five && week ? {five,week,at,shared:true} : null;
   } catch { return null; } // missing or being replaced
 }
-const inflight = new Map(); // refreshes that overlap share one request per account
+const inflight=new Map();
 async function usage(dir, force, name, localOnly = false) {
   const shared = sharedUsage(name);
   if (shared || localOnly) return shared;
-  if (!inflight.has(dir)) inflight.set(dir, requestUsage(dir).finally(() => inflight.delete(dir)));
-  const result = await inflight.get(dir);
+  if (!inflight.has(dir)) inflight.set(dir,requestUsage(dir).finally(()=>inflight.delete(dir)));
+  const result=await inflight.get(dir);
+  // A new local sample can appear while a slow provider request is in flight.
   return sharedUsage(name) || result;
 }
 async function requestUsage(dir) {

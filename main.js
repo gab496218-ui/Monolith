@@ -11,7 +11,9 @@ const resources = require("./lib/resources");
 const wispr = require("./lib/wispr");
 const { jsonFile } = require("./lib/store");
 
+const TerminalColors = require("./ui/lib/terminal-colors");
 const DEFAULTS = {
+  claudeTerminal: "native", ...TerminalColors.defaults,
   theme: "peach", fontSize: 14, fontFamily: "Cascadia Mono", cwd: os.homedir(), account: "main", model: "", effort: "",
   codexFullAccess: false, bypass: false, matchColors: true, userColor: "#d9f99d", copyOnSelect: true, autoResume: false, sidebar: true,
   notifyDone: true, notifyApproval: true, notifyError: true, recentDirs: [],
@@ -45,10 +47,12 @@ app.on("second-instance", () => { if (!win) return; if (win.isMinimized()) win.r
 DEFAULTS.setupDone = fs.existsSync(path.join(userData, "settings.json"));
 
 const settingsFile = jsonFile(path.join(userData, "settings.json"), DEFAULTS);
+TerminalColors.validate(settingsFile.read());
 const stateFile = jsonFile(path.join(userData, "state.json"), {});
 const saveSettings = (patch) => {
   const s = { ...settingsFile.read() };
   for (const k of Object.keys(DEFAULTS)) if (patch && k in patch && typeof patch[k] === typeof DEFAULTS[k]) s[k] = patch[k];
+  TerminalColors.validate(s);
   s.defaultView = s.defaultView === "chat" ? "chat" : "terminal";
   s.chatSize = clamp(s.chatSize, 11, 28, 15);
   s.lineHeight = clamp(s.lineHeight, 1, 1.6, 1.15);
@@ -72,6 +76,9 @@ const saveSettings = (patch) => {
 
 let win, quitting = false;
 const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
+const manager = require("./lib/manager").bridge(send);
+ipcMain.on("manager:reply",(_e,ticket,result)=>manager.reply(ticket,result));
+ipcMain.handle("manager:detach",()=>manager.close());
 let liveSessions = new Set(); // conversations open in a pane right now (the renderer keeps this current)
 const hookServer = hooks.start((pane, payload) => ptys.agentEvent(pane, hooks.summarize(payload), send), (session) => {
   if (!win || !liveSessions.has(session)) return false;
@@ -178,9 +185,10 @@ app.whenReady().then(() => {
     return true;
   });
 
+  ipcMain.handle("pty:transferOptions", (_e,id,names)=>ptys.transferOptions(id,names));
   ipcMain.handle("pty:transcript", (_e, pane, id, cursor) => ptys.transcript(pane, id, cursor));
   ipcMain.handle("pty:start", (_e, id, spec) => ptys.start(id, spec || {}, {
-    userData, settings: settingsFile.read(), hookSettings: hookServer.settingsFor, send,
+    userData, settings: settingsFile.read(), hookSettings: hookServer.settingsFor, send, manager,
   }));
   ipcMain.on("pty:write", (_e, id, d) => ptys.write(id, d));
   ipcMain.on("pty:resize", (_e, id, c, r) => ptys.resize(id, c, r));
@@ -264,6 +272,7 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  manager.close();
   hookServer.close();
   try { if (JSON.parse(fs.readFileSync(controlFile, "utf8")).pid === process.pid) fs.unlinkSync(controlFile); } catch {}
   // Pasted screenshots older than a day are no longer needed.

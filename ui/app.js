@@ -31,6 +31,11 @@ const app = {
   },
   palette(kind) {
     const S = this.outputStyle();
+    if (kind === "claude" && S.claudeTerminal !== "legacy") {
+      // Omitting ANSI slots restores xterm's built-in palette, including after a live switch.
+      return { background: this.hasBackdrop ? "#00000000" : S.bgColor, cursorAccent: S.bgColor,
+        ...(S.claudeTerminal === "custom" ? TerminalColors.palette(S) : {}) };
+    }
     const a = kind === "codex" ? S.codexColor : S.claudeStyle ? "#ffa882" : this.accent();
     return { background: this.hasBackdrop ? "#00000000" : S.bgColor, foreground: S.fgColor, cursor: a, cursorAccent: S.bgColor, selectionBackground: "#3c3c3c",
       black: "#1e1e1e", red: S.errorColor, green: S.successColor, yellow: S.warningColor, blue: S.codexColor, magenta: "#9d7cd8", cyan: "#56b6c2",
@@ -45,7 +50,7 @@ const app = {
   },
   snapshot() {
     for (const { spec } of this.panes.values()) this.rememberName(spec);
-    return { ...this.state, v: 1, active: this.active?.id || null,
+    return { ...this.state, management:this.manager.snapshot(), v: 1, active: this.active?.id || null,
       workspaces: this.workspaces.map((w) => ({ id: w.id, name: w.name, renamed: w.renamed, tree: w.tree, max: w.max, focus: w.focus,
         panes: Object.fromEntries(Layout.ids(w.tree).map((id) => [id, this.panes.get(id).spec])) })) };
   },
@@ -101,13 +106,13 @@ const app = {
     });
     return true;
   },
-  async open(specs, { tree, name, manualResume = false } = {}) {
+  async open(specs, { tree, name, manualResume = false, background = false } = {}) {
     if (!await this.nameAgents(specs)) return;
     const ps = specs.map((s) => { const p = new Pane(this, s); this.panes.set(p.uid, p); return p; });
     const ids = ps.map((p) => p.uid);
     const t = tree ? Layout.remap(tree.t, Object.fromEntries(tree.ids.map((o, i) => [o, ids[i]]))) : Layout.preset(ids);
     const w = this.addWorkspace({ id: uid(), name: name || "", renamed: !!name, tree: t, max: null, focus: ids[0] });
-    this.show(w);
+    if (!background) this.show(w);
     ps.forEach((p) => p.start({manualResume}));
     this.changed();
     return w;
@@ -252,6 +257,7 @@ const app = {
     if (p.spec.kind === "claude" && p.spec.sessionId)
       this.state.closed = [{ ...p.spec, at: Date.now() }, ...this.state.closed.filter((c) => c.sessionId !== p.spec.sessionId)].slice(0, 40);
     const w = this.wsOf(p);
+    this.manager.remove(p);
     this.panes.delete(p.uid); p.dispose();
     if (this.focus === p) this.focus = null;
     if (w) {
@@ -551,14 +557,21 @@ const app = {
     items.push(["+ Add account…", () => this.addAccount()]);
     this.menu(anchor, items);
   },
-  async switchPaneAccount(p, a, { ask = true } = {}) {
+  async switchPaneAccount(p, a, { ask = true, guard = ()=>true } = {}) {
     if (a === p.spec.account) return;
     const from = p.spec.account;
     if (ask && p.alive && !(await this.confirm(`Move “${p.spec.title}” to ${a}?`, `Claude stops on “${from}” and starts again on “${a}”, continuing this conversation. Anything Claude is doing right now is interrupted.`, "Switch"))) return;
     await p.stop();
+    if(!guard()) return false;
     p.spec.account = a;
     p.paint(); this.changed();
-    if (p.spec.kind === "claude" && (p.exitCode != null || p.startedAt)) { await new Promise((r) => setTimeout(r, 200)); p.term?.reset(); p.state = "idle"; p.start(); }
+    if (p.spec.kind === "claude" && (p.exitCode != null || p.startedAt)) {
+      await sleep(200);
+      if(!guard()) return false;
+      p.term?.reset(); p.state = "idle";
+      await p.start({automatic:!ask,fromAccount:from});
+      if(p.state==="failed") return false;
+    }
     else p.showOverlay();
     p.el.querySelector(".pacct").classList.remove("limit");
     this.toast(p.spec.sessionId && p.spec.kind === "claude"
@@ -566,15 +579,18 @@ const app = {
       : `“${p.spec.title}” now runs on ${a}`);
   },
   // Codex keeps chats per account, so a switch can't carry the conversation over.
-  async switchCodexAccount(p, a) {
+  async switchCodexAccount(p, a, {ask=true,guard=()=>true}={}) {
     if (a === p.spec.codexAccount) return;
-    if (p.alive && !(await this.confirm(`Move “${p.spec.title}” to ${a}?`, `Codex stops on “${p.spec.codexAccount}” and starts a new conversation on “${a}”. The old chat stays on “${p.spec.codexAccount}”.`, "Switch"))) return;
+    if (ask && p.alive && !(await this.confirm(`Move “${p.spec.title}” to ${a}?`, `Codex stops on “${p.spec.codexAccount}” and starts a new conversation on “${a}”. The old chat stays on “${p.spec.codexAccount}”.`, "Switch"))) return;
     await p.stop();
+    if(!guard()) return false;
     p.spec.codexAccount = a;
     p.paint(); this.changed();
     if (!p.startedAt) return p.showOverlay();
     await new Promise((r) => setTimeout(r, 200));
-    p.term?.reset(); p.state = "idle"; p.start({ fresh: true });
+    if(!guard()) return false;
+    p.term?.reset(); p.state = "idle"; await p.start({ fresh: true, automatic:!ask });
+    if(p.state==="failed") return false;
   },
   async setDefaultAccount(a, provider = "claude") {
     const codex = provider === "codex";
@@ -830,10 +846,14 @@ const app = {
   },
   agentCard(p, n) {
     const s = p.spec, open = this.openCard === p.uid;
-    const label = p.done ? "Finished · New" : !this.S.classic && p.state === "waiting" && !p.finished ? "Ready" : p.statusLabel;
+    const label = this.manager.label(p) || (p.done ? "Finished · New" : !this.S.classic && p.state === "waiting" && !p.finished ? "Ready" : p.statusLabel);
     const provider = s.kind === "claude" ? "Claude" : s.kind === "codex" ? "Codex" : s.kind === "login" ? "Sign in" : "PowerShell";
     const act = (name, title, fn) => ibtn(name, title, (e) => { e.stopPropagation(); fn(); }, "icon xs");
+    const agent = ["claude","codex"].includes(s.kind);
+    if(agent) p.el.querySelector(".ptitle").textContent=p.displayTitle;
     const tools = h("div", { className: "atools" },
+      this.manager.pane && agent && p!==this.manager.pane ? act("splitR","Show beside boss",()=>this.manager.show(p)) : null,
+      p.alive && agent ? act("stop","Stop turn",()=>this.manager.interrupt(p)) :
       p.alive ? act("stop", "Stop", () => p.stop()) : act("play", "Start", () => { this.focusPane(p); p.start(); }),
       act("folder", "Open folder", () => hex.openDir(s.cwd)),
       p.term ? act("copy", "Copy output", () => { hex.clipWrite(p.screenText()); this.toast("Copied the output"); }) : null);
@@ -864,12 +884,13 @@ const app = {
         e.preventDefault();
         const group = this.wsOf(p);
         this.menu(card, [
+          ...this.manager.menu(p),
           ...this.moveItems(group,Layout.ids(group.tree).length>1 ? p.uid : null),
           ...(group && Layout.ids(group.tree).length > 1 ? [["Separate", () => this.separate(group)]] : []),
           [open ? "Hide details" : "Show details", details],
           ["Rename", () => this.renamePane(p)], ["Restart", () => this.restartPane(p)],
           ...(s.kind === "claude" || (s.kind === "codex" && this.codexAccounts.length > 1) ? [["Switch account…", () => this.paneAccountMenu(p, card)]] : []),
-          ...(p.alive ? [["Stop", () => p.stop()]] : []), ["Close pane", () => this.closePane(p)]]);
+          ...(p.alive ? [["Stop process", () => p.stop()]] : []), ["Close pane", () => this.closePane(p)]]);
       },
       onkeydown: (e) => {
         if (e.target !== card || !["Enter", " "].includes(e.key)) return;
@@ -879,6 +900,14 @@ const app = {
       h("div", { className: "arow" }, h("i", { className: "tdot" }), h("b", { className: "aname", textContent: p.displayTitle, title: s.cwd }), h("span", { className: "provider", textContent: provider }), tools),
       h("div", { className: "arow sub" }, this.studio ? h("span", {className:"agentKind",textContent:provider}) : null, h("span", { className: p.done ? "astate unseen" : "astate", textContent: label }), !this.S.classic && s.kind !== "claude" ? null : s.kind === "shell" ? h("span", { className: "achip", textContent: "shell" }) : h("span", { className: "achip", textContent: s.kind === "codex" ? "Codex" : s.account }),
         n <= 9 ? h("kbd", { textContent: `ctrl ${n}`, title: `Ctrl+${n} goes to this tab` }) : null));
+    if(agent && p.alive && p.activity && p.activity!==label) card.append(h("div",{className:"agentActivity",textContent:p.activity,title:p.activity}));
+    if(this.manager.pane && agent && p!==this.manager.pane){
+      const quick=h("div",{className:"atools quickWorker"});
+      quick.append(tools.firstElementChild);
+      quick.append(tools.firstElementChild);
+      card.querySelector(".arow").insertBefore(quick,tools);
+      card.querySelector(".sub").append(tools);
+    }
     if (this.studio) card.insertAdjacentHTML("afterbegin", providerMark(s.kind));
     if (open) {
       const rows = [["Doing", p.activity], ["Folder", s.cwd], ["Model", s.kind === "claude" ? s.model || "default" : ""], ["Running for", p.startedAt && p.alive ? dur(p.startedAt) : ""],
@@ -1004,8 +1033,8 @@ const app = {
     }));
     hex.publishUsage(this.accounts.map((a) => {
       const u = this.usageInfo[a] || {};
-      const current = (w) => (Date.parse(w?.resets_at) <= Date.now() ? null : w);
-      const five = current(u.five), week = current(u.week);
+      const current = w => Date.parse(w?.resets_at)<=Date.now() ? null : w;
+      const five=current(u.five), week=current(u.week);
       return { name: a, five: five?.utilization, fiveResets: five?.resets_at, week: week?.utilization, weekResets: week?.resets_at,
         loggedIn: this.authInfo[a]?.loggedIn, error: u.error ? String(u.error) : null };
     }));
@@ -1057,6 +1086,7 @@ const app = {
     const live = [...this.panes.values()].filter((p) => p.alive);
     if (!live.length) return this.toast("Nothing is running");
     if (!(await this.confirm("Stop every agent?", `${live.length} running pane${live.length > 1 ? "s" : ""} will stop right away, including any tool Claude is running. Conversations are kept and can be resumed.`, "Stop all", true))) return;
+    this.manager.pause();
     await hex.killAll();
     this.toast("All agents stopped");
   },
@@ -1237,7 +1267,7 @@ const app = {
     this.S = saved;
     const switched = document.body.classList.contains("has-background") !== this.hasBackdrop;
     this.applyBackground();
-    if (switched || ["claudeStyle", "colorOutput", "matchColors", "userColor", "lineHeight", "codexColor", "successColor", "warningColor", "errorColor", "theme", "accentColor", "fontSize", "fontFamily", "fgColor", "bgColor"].some((k) => k in patch)) {
+    if (switched || ["claudeTerminal", ...Object.keys(TerminalColors.defaults), "claudeStyle", "colorOutput", "matchColors", "userColor", "lineHeight", "codexColor", "successColor", "warningColor", "errorColor", "theme", "accentColor", "fontSize", "fontFamily", "fgColor", "bgColor"].some((k) => k in patch)) {
       for (const p of this.panes.values()) p.applySettings();
     }
     this.renderBar();
@@ -1313,6 +1343,25 @@ const app = {
   },
   settingsUi() {
     const f = $("#settings form");
+    const mode = f.elements.claudeTerminal.value;
+    $("#terminalEditor").hidden = mode !== "custom";
+    $("#legacyOptions").hidden = mode !== "legacy";
+    $("#terminalHelp").textContent = {
+      native: "Claude chooses its own theme. MONOLITH adds no text highlights.",
+      legacy: "Use the previous colours and highlights from Look and Views.",
+      custom: "Edit the 16 standard terminal colours, text and cursor. Explicit RGB colours stay intact."
+    }[mode] + " Open a new Claude pane for the full theme change.";
+    if (mode === "custom") {
+      const sample = $("#terminalSample");
+      sample.style.backgroundColor = f.elements.bgColor.value;
+      for (const span of sample.children) {
+        const color = f.elements[TerminalColors.field(span.dataset.key)].value;
+        span.style.color = color;
+      }
+      for (const input of $("#terminalSwatches").querySelectorAll("input")) {
+        input.title = input.parentElement.textContent + " " + input.value;
+      }
+    }
     const count = this.state.resumeTrust.length;
     $("#trustCount").textContent = count ? "Remembered Claude trust choices · " + count : "Use “Trust and remember” at a Claude folder prompt on Resume.";
     $("#forgetTrust").hidden = !count;
@@ -1344,6 +1393,7 @@ const app = {
 };
 
 // ================================================================ wiring
+app.manager = new MonolithManager(app);
 hex.onData((id, d) => app.panes.get(id)?.write(d));
 function openFromNotch(a) {
   return app.open([{ ...app.launchSpec("claude"), title: "Claude " + (app.panes.size + 1), account: app.accounts.includes(a) ? a : app.S.account }]);
@@ -1353,8 +1403,8 @@ window.addEventListener("focus", () => {
   if (app.focus?.done) { app.focus.done = false; app.renderSideSoon(); }
 });
 hex.onFocusSession((session) => { const p = [...app.panes.values()].find((x) => x.spec.sessionId === session); if (p) app.focusPane(p); });
-hex.onExit((id, code, killed) => { const p = app.panes.get(id); if (p) { p.exited(code, killed); app.changed(); if (p.spec.kind === "login") app.loginExited(id, code, killed); } else if (id === app.setupPane) app.loginExited(id, code, true); });
-hex.onAgent((id, e) => app.panes.get(id)?.event(e));
+hex.onExit((id, code, killed) => { const p = app.panes.get(id); if (p) { p.exited(code, killed); app.manager.exit(p,killed); app.changed(); if (p.spec.kind === "login") app.loginExited(id, code, killed); } else if (id === app.setupPane) app.loginExited(id, code, true); });
+hex.onAgent((id,e)=>{const p=app.panes.get(id); if(p){p.event(e); app.manager.event(p,e);} });
 hex.onCloseRequest(async (running) => {
   if (running && !(await app.confirm("Quit MONOLITH?", `${running} running pane${running > 1 ? "s" : ""} will stop. Claude conversations are saved, and your tabs and layout come back next time.`, "Quit", true))) return;
   await app.save();
@@ -1480,6 +1530,14 @@ addEventListener("keydown", (e) => {
   };
   $("#palette").addEventListener("close", () => app.focus?.focusInput());
   const setForm = $("#settings form");
+  const labels = {foreground:"Text", cursor:"Cursor", brightBlack:"Grey"};
+  for (const key of TerminalColors.keys) {
+    const label = labels[key] || key.replace(/^bright/, "Light ").replace(/^./, ch => ch.toUpperCase());
+    $("#terminalSwatches").append(h("label", {}, h("input", {type:"color", name:TerminalColors.field(key)}), label));
+  }
+  for (const [key, text] of [["foreground","Build"],["green","✓ Passed"],["yellow","Warning"],["red","Error"],["blue","src/app.js"],["cursor","▌"]]) {
+    $("#terminalSample").append(h("span", {dataset:{key}, textContent:text}));
+  }
   const sections = [...setForm.querySelectorAll("fieldset")];
   const pages = ["Look", "Views", "Background", "Panel & alerts", "Accounts", "Behaviour"].map((textContent, index) =>
     h("button", { type: "button", textContent, onclick: () => {
@@ -1490,7 +1548,7 @@ addEventListener("keydown", (e) => {
       $("#resetLook").hidden = index !== 0;
       if (textContent === "Accounts") { app.renderAccounts(); app.checkAccounts(); }
       const help = [
-        "Claude follows the accent on the next launch. Other changes preview immediately.",
+        "Your custom palette stays saved when you switch styles.",
         "", "", "Classic keeps controls visible. Windows reduced motion takes priority.",
         "Sign-in runs in the official Claude and Codex tools. MONOLITH never sees your password.",
         "Permission changes apply when starting or restarting a pane."
@@ -1524,16 +1582,24 @@ addEventListener("keydown", (e) => {
     }
     if (b.dataset.source) await app.chooseBackground(b.dataset.source);
     if (b.id === "pickBackground") await app.chooseBackground(app.S.backgroundType, true);
+    if (b.id === "resetTerminal") {
+      for (const [name, value] of Object.entries(TerminalColors.defaults)) setForm.elements[name].value = value;
+      app.settingsUi();
+      app.apply(app.readSettings());
+    }
     if (b.id === "resetLook") {
       const d = { codexColor: "#7dd3fc", successColor: "#7fd88f", warningColor: "#e5c07b", errorColor: "#f08087", theme: "peach", accentColor: "#fab283", fgColor: "#eeeeee", userColor: "#d9f99d", bgColor: "#0a0a0a", panelColor: "#141414", fontFamily: "Cascadia Mono", fontSize: 14 };
       for (const [k, v] of Object.entries(d)) setForm.elements[k].value = v;
+      app.settingsUi();
       app.apply(app.readSettings());
     }
   });
   $("#settings").addEventListener("close", () => { app.apply(app.readSettings()); app.focus?.focusInput(); });
 
   await app.apply({});
+  app.manager.restore(info.state?.management);
   app.restore(info.state || {});
+  app.manager.watch();
   for (const p of app.queueStart.splice(0)) p.start({ automatic:true });
   app.ready = true;
   if (app.active) app.refreshHome();

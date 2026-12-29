@@ -55,6 +55,7 @@ class Pane {
     this.app = app;
     this.continueOnce = !!spec.continue;
     this.uid = spec.uid || crypto.randomUUID();
+    this.bossLaunch=spec.bossLaunch;
     this.spec = { kind: spec.kind || "claude", cwd: spec.cwd, account: spec.account || "main", codexAccount: spec.codexAccount || app.S.codexAccount, model: spec.model || "",
       effort: spec.effort || "", sessionId: spec.sessionId || null, title: spec.title || "", renamed: !!spec.renamed };
     if (spec.provider) this.spec.provider = spec.provider; // sign-in panes only
@@ -159,6 +160,7 @@ class Pane {
   }
 
   get displayTitle() {
+    if(this.app.manager.id && ["claude","codex"].includes(this.spec.kind)) return this.app.manager.number(this)+" · "+this.spec.title;
     if (!this.position || this.app.S.classic) return this.spec.title;
     return this.position + " · " + this.spec.title;
   }
@@ -191,7 +193,17 @@ class Pane {
       term.onResize(() => this.scheduleColors());
       term.onScroll(() => this.scheduleColors());
     }
-    term.onData((d) => { if (this.alive) hex.write(this.uid, d); else if (d === "\r" && !this.alive) this.start(); });
+    this.el.addEventListener("compositionstart",()=>{this.composing=true;this.inputRevision++;});
+    this.el.addEventListener("compositionend",()=>{this.composing=false;});
+    term.onWriteParsed(()=>this.app.manager.parsed(this));
+    term.onData((d) => {
+      if(this.alive && !/^\x1b(?:\[[IO]$|\[\??[\d;]+[Rc]|\]|\[<[0-9;]+[Mm])/.test(d)){
+        this.lastTyped=Date.now();this.inputRevision++;
+        if(d==="\r" || d==="\x03") this.terminalDraft=false;
+        else if(d==="\x7f" || d==="\x15") this.terminalDraft="check";
+        else if(!d.startsWith("\x1b") || d.includes("\x1b[200~") || d==="\x1b\r") this.terminalDraft=true;
+      }
+      if (this.alive) hex.write(this.uid, d); else if (d === "\r" && !this.alive) this.start(); });
     term.onResize(({ cols, rows }) => hex.resize(this.uid, cols, rows));
     term.attachCustomKeyEventHandler((e) => this.key(e));
     let copyTimer;
@@ -223,7 +235,8 @@ class Pane {
       this.colorTimer = null;
       const t = this.term, b = t.buffer.active, S = this.app.outputStyle();
       const wanted = new Map();
-      if (S.colorOutput || S.matchColors) {
+      // Still dispose old decorations below when leaving the 1.1 style.
+      if ((this.spec.kind !== "claude" || S.claudeTerminal === "legacy") && (S.colorOutput || S.matchColors)) {
         let color;
         for (let row = b.viewportY; row < b.viewportY + t.rows; row++) {
           const line = b.getLine(row);
@@ -414,6 +427,12 @@ class Pane {
     if (!text && !images.length) return;
     if (!this.alive) { this.app.toast("Start this agent first (Enter in the terminal, or the Start button)", "bad"); return; }
     if (this.sending) return;
+    if (this.dispatching) {
+      this.inputRevision++;
+      this.app.toast("Your draft is saved. Check the terminal before sending.","bad");
+      return;
+    }
+    this.inputRevision++; this.lastTyped=Date.now();
     this.sending = true; this.comp.send.disabled = true;
     try {
       const failed = [];
@@ -422,6 +441,7 @@ class Pane {
       this.chat?.begin(text || "Image attachment", true);
       if (text) { this.term.paste(text); await sleep(80); }
       hex.write(this.uid, "\r");
+      this.terminalDraft=false;
       if (text) { this.comp.hist = [...this.comp.hist.filter((x) => x !== text), text].slice(-50); }
       this.comp.hi = -1;
       ta.value = "";
@@ -431,10 +451,11 @@ class Pane {
   }
 
   // ------------------------------------------------------------ limit banner
-  // A big switch button when this account runs out. Never switches by itself.
+  // Account changes always require a manual selection.
   async limitHit(msg) {
     if (this.spec.kind !== "claude" || this.limitShown) return;
     this.limitShown = true;
+    this.app.manager.problem(this,"Usage limit",msg);
     const b = this.el.querySelector(".plimit");
     this.el.querySelector(".pacct").classList.add("limit");
     b.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Limit reached. Checking your other accounts…" }));
@@ -484,7 +505,7 @@ class Pane {
     this.app.changed();
   }
 
-  async start({ fresh = false, cont = false, automatic = false, manualResume = false } = {}) {
+  async start({ fromAccount, fresh = false, cont = false, automatic = false, manualResume = false } = {}) {
     if (this.alive || this.state === "starting") return;
     if (!automatic) this.askName();
     this.mount();
@@ -494,10 +515,16 @@ class Pane {
     this.exitCode = null; this.activity = ""; this.over.hidden = true;
     const restoring = !fresh && this.spec.kind === "claude" && this.spec.sessionId;
     const s = this.spec;
-    const res = await hex.start(this.uid, { kind: s.kind, cwd: s.cwd, account: s.account, codexAccount: s.codexAccount, provider: s.provider, model: s.model, effort: s.effort,
-      resume: fresh ? null : s.sessionId, continue: cont || this.continueOnce, cols: this.term.cols, rows: this.term.rows });
+    this.lastReply=null; this.bossStatus="";
+    this.terminalDraft=false;
+    this.lastTyped=0; this.inputRevision=0; this.interrupted=false;
+    if(this.limitShown) this.clearLimit();
+    this.finished=false;
+    this.needsInput=false;
+    const res = await hex.start(this.uid, { bossLaunch:!!this.bossLaunch,manager:this.app.manager?.id===this.uid, kind: s.kind, cwd: s.cwd, account: s.account, codexAccount: s.codexAccount, provider: s.provider, model: s.model, effort: s.effort,
+      fromAccount, resume: fresh ? null : s.sessionId, continue: cont || this.continueOnce, cols: this.term.cols, rows: this.term.rows });
     if (res.error) { this.set("failed"); this.activity = res.error; this.showOverlay(); this.app.toast(res.error, "bad"); return; }
-    Object.assign(this, { pid: res.pid, startedAt: res.startedAt, lastActivity: Date.now() });
+    Object.assign(this, { pid: res.pid, codexNotify:res.codexNotify, startedAt: res.startedAt, lastActivity: Date.now() });
     this.continueOnce = false;
     if (res.sessionId) s.sessionId = res.sessionId;
     const sameDirectory = res.cwd === s.cwd;
@@ -510,7 +537,7 @@ class Pane {
     this.app.changed();
   }
 
-  async stop() { this.resumeTrust?.dispose(); if (this.alive) { await hex.kill(this.uid); } }
+  async stop() { this.resumeTrust?.dispose(); if (this.alive || this.pid) { await hex.kill(this.uid); } }
   async restart() { await this.stop(); await sleep(150); this.term?.reset(); this.state = "idle"; this.start(); }
 
   write(d) {
@@ -539,7 +566,7 @@ class Pane {
     if (e.session && e.session !== this.spec.sessionId) { this.spec.sessionId = e.session; this.app.changed(); }
     this.lastActivity = Date.now();
     switch (e.event) {
-      case "UserPromptSubmit": if (this.limitShown) this.clearLimit(); this.turn++; this.turnAt = Date.now(); this.activity = "Thinking"; this.set("running"); break;
+      case "UserPromptSubmit": this.finished=false; this.needsInput=false; if (this.limitShown) this.clearLimit(); this.turn++; this.turnAt = Date.now(); this.activity = "Thinking"; this.set("running"); break;
       case "PreToolUse": this.activity = e.arg ? `${e.tool}: ${e.arg}` : e.tool; this.set("running"); break;
       case "PostToolUse": if (this.state !== "running") this.set("running"); break;
       case "PermissionRequest":
@@ -551,12 +578,13 @@ class Pane {
           this.set("approval");
           this.app.notify(this, `appr:${this.turn}:${e.message}`, "approval", `${this.spec.title} needs approval`, e.message);
         } else if (e.type === "idle_prompt" || e.type === "agent_needs_input" || e.type === "elicitation_dialog") {
+          this.needsInput=e.type!=="idle_prompt";
           this.set("waiting");
           this.app.notify(this, `input:${this.turn}:${e.type}`, "approval", `${this.spec.title} is waiting for you`, e.message);
         }
         break;
       case "Stop": {
-        this.finished = true;
+        this.needsInput=false; this.finished = true;
         this.done = this.app.focus !== this || !document.hasFocus();
         this.activity = "";
         if (this.state === "waiting") { this.paint(); this.app.renderSideSoon(); }
@@ -566,7 +594,7 @@ class Pane {
         break;
       }
       case "StopFailure":
-        this.set("failed"); this.activity = e.message || "API error";
+        this.set(this.pid ? "waiting" : "failed"); this.activity = e.message || "API error"; this.bossStatus="Error";
         // shortcut: matches Claude's error text loosely; tighten if it flags unrelated errors
         if (/limit|quota|usage/i.test(this.activity) && !/rate.?limit|429|overloaded/i.test(this.activity)) this.limitHit(this.activity);
         else if (/auth|login|401|403|expired|credential/i.test(this.activity) && this.app.accounts.length > 1) {

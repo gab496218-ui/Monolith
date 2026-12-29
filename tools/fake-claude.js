@@ -10,6 +10,23 @@ const hook = (name, extra = {}) => {
   const url = hooks[name]?.[0].hooks[0].url;
   return url && fetch(url, { method: "POST", body: JSON.stringify({ hook_event_name: name, session_id: id, cwd: process.cwd(), ...extra }) }).catch(() => {});
 };
+// Exercise the same authenticated HTTP transport Claude receives, without a real profile.
+if(args.includes("--mcp-config")) (async()=>{
+  const config=JSON.parse(fs.readFileSync(opt("--mcp-config"),"utf8")).mcpServers.monolith;
+  const call=async(method,params={})=>{
+    const response=await fetch(config.url,{method:"POST",headers:{"Content-Type":"application/json",
+      Authorization:config.headers.Authorization.replace("${MONOLITH_MANAGER_KEY}",process.env.MONOLITH_MANAGER_KEY)},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    return (await response.json()).result;
+  };
+  if((await fetch(config.url)).status!==403) throw Error("Authorization");
+  await call("initialize",{protocolVersion:"2025-06-18"});
+  const names=(await call("tools/list")).tools.map(t=>t.name);
+  if(names.join()!=="list_agents,start_agent,send,read,show,stop,close")throw Error("Tools");
+  const result=await call("tools/call",{name:"list_agents",arguments:{}});
+  if(!JSON.parse(result.content[0].text).boss)throw Error("No boss");
+  console.log("Manager bridge connected"); rl.prompt();
+})().catch(e=>console.log("Bridge problem",e.message));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Reserved smoke fixture. This never launches a tool or records real trust.
 if (process.env.MONOLITH_FAKE_TRUST && args.includes("--resume") && id==="00000003-1111-4222-8333-444444444444") {
@@ -48,12 +65,17 @@ if (args.includes("--resume")) {
   }
   console.log("+ added \x1b[38;2;201;122;241mkeyword\x1b[0m");
 }
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "> " });
+let interrupted=0;
+const rl=require("./fake-input.cjs")(()=>{ interrupted++;console.log("\nInterrupted");rl.prompt(); });
 rl.prompt();
 rl.on("line", async (raw) => {
+  const turn=interrupted;
+  raw=rl.expand(raw);
   const text = raw.replace(/\x1b\[20[01]~/g, "").trim();
+  if (text.includes("DispatchTiming")) fs.appendFileSync(require("path").join(process.env.MONOLITH_DATA,"timing.log"),Date.now()+" "+text+"\n");
   if (!text) return rl.prompt();
   if (text === "/model") { console.log("Model menu"); return rl.prompt(); }
+  if(process.env.MONOLITH_FAKE_TRUST)fs.appendFileSync(require("path").join(process.env.MONOLITH_DATA,"commands.jsonl"),JSON.stringify({id,text:raw})+"\n");
   await hook("UserPromptSubmit", { prompt: text });
   await hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test" } });
   if (text === "Between tools") {
@@ -71,7 +93,12 @@ rl.on("line", async (raw) => {
     await hook("Stop",{last_assistant_message:"Final reply"});
     return rl.prompt();
   }
+  if(text.startsWith("Hold open"))return;
+  if(text.startsWith("MONOLITH_RESULTS")){
+    await hook("Stop",{last_assistant_message:"Results relayed."});rl.prompt();return;
+  }
   await wait(/^Turn #/.test(text) ? 25 : /^(Check the hero|Check subtitle|Review the intro|Check the script)/.test(text) ? 1500 : 600);
+  if(turn!==interrupted)return;
   if (/approve/i.test(text)) { await hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm test" } }); console.log("Do you want to run npm test? (type anything)"); return rl.prompt(); }
   if (/limit/i.test(text)) { console.log("You've hit your limit · resets 10pm"); await hook("StopFailure", { error: "rate_limit: You've hit your limit · resets 10pm" }); return rl.prompt(); }
   if (/fail/i.test(text)) { await hook("StopFailure", { error: "api_error: made-up failure" }); return rl.prompt(); }

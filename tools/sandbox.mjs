@@ -12,8 +12,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const measure = process.argv.includes("--measure");
 const probe = process.argv.includes("--native-probe");
 const glass = process.argv.includes("--desktop");
-const smoke = measure || probe || process.argv.includes("--smoke");
-const box = path.join(root, ".sandbox", measure ? "measure" : probe ? "probe" : smoke ? glass ? "desktop-smoke" : "smoke" : "open");
+const deep=process.argv.includes("--deep");
+const smoke = deep || measure || probe || process.argv.includes("--smoke");
+const box = path.join(root, ".sandbox", process.argv.includes("--boss")?"boss":deep ? "deep" : measure ? "measure" : probe ? "probe" : smoke ? glass ? "desktop-smoke" : "smoke" : "open");
 // Windows derives the app-data folder from the home folder, so it has to exist in there.
 const home = path.join(box, "home"), roaming = path.join(home, "AppData", "Roaming"), local = path.join(home, "AppData", "Local"), data = path.join(box, "data"), bin = path.join(box, "bin");
 fs.rmSync(box, { recursive: true, force: true });
@@ -96,7 +97,10 @@ async function setup({js,shot,until}) {
   await js("void app.switchCodexAccount([...app.panes.values()].find(p=>p.spec.title==='M'),'team')");
   await until("switch question", () => js("!!document.querySelector('dialog.modal[open] .primary')"));
   await js("document.querySelector('dialog.modal[open] .primary').click()");
-  await until("switched pane", () => js("[...app.panes.values()].find(p=>p.spec.title==='M').screenText().includes('.codex-team') && [...app.panes.values()].every(p=>p.alive)"));
+  await until("switched pane", () => js("[...app.panes.values()].find(p=>p.spec.title==='M').screenText().includes('.codex-team') && [...app.panes.values()].every(p=>p.alive)")).catch(async e=>{
+    console.log("Switch details",await js("[...app.panes.values()].map(p=>[p.spec.title,p.state,p.alive,p.screenText().slice(-160)])"));
+    throw e;
+  });
   await new Promise(r => setTimeout(r, 700));
   if (!await js("[...app.panes.values()].every(p=>p.alive)")) throw Error("old process exit stopped the switched pane");
   await js("app.openSettings('Accounts')");
@@ -110,7 +114,12 @@ async function setup({js,shot,until}) {
 
 async function nativeProbe({js,cdp,shot,sleep,until}) {
   await js("app.apply({defaultView:'chat',askNames:false})");
-  for (const mode of ["new","resume"]) {
+  for (const mode of ["new","resume","manager"]) {
+  if (mode==="manager") {
+    // Disable all automation. Only check startup flags and trust-screen handling.
+    await js("app.manager.paused=true; app.manager.id=crypto.randomUUID(); void app.open([{...app.launchSpec('claude'),uid:app.manager.id,cwd:app.info.home}])");
+    await until("manager started",()=>js("app.manager.pane?.pid"));
+  } else
   if (mode === "resume") {
     await js("app.resume(app.sessionList.find(s=>s.id.startsWith('00000000')))");
     await until("restored chat",()=>js("app.focus?.chat?.log.querySelectorAll('.mine').length===2"));
@@ -121,7 +130,8 @@ async function nativeProbe({js,cdp,shot,sleep,until}) {
   // The first decision is for the user. Exercise navigation ONLY, never Enter or trust.
   await until("native trust choice",()=>js("app.focus.screenText().includes('No, exit') && /trust/i.test(app.focus.screenText())"));
   const selected = () => js("app.focus.screenText().split('\\n').find(line=>line.includes('❯'))");
-  await sleep(900);
+  await sleep(1700);
+  if(await js("app.manager.ready(app.focus)")) throw Error("Manager classified trust choice as a prompt");
   await shot(mode+"-startup");
   const initial = await selected();
   const offered = await js("!!app.focus.el.querySelector('.rememberTrust:not([hidden])')");
@@ -132,6 +142,7 @@ async function nativeProbe({js,cdp,shot,sleep,until}) {
   await sleep(300);
   await shot(mode+"-navigation");
   await until("mouse down arrow",async()=> (await selected())?.includes("Yes"));
+  if(await js("app.manager.ready(app.focus)")) throw Error("Manager classified affirmative trust as a prompt");
   for (const type of ["keyDown","keyUp"]) await cdp("Input.dispatchKeyEvent",{type,key:"ArrowUp",code:"ArrowUp",windowsVirtualKeyCode:38});
   await until("keyboard restored No",async()=> (await selected())?.includes("No, exit"));
   await shot(mode+"-native-chat");
@@ -151,7 +162,7 @@ if (!smoke) child.on("exit", (c) => process.exit(c ?? 0));
 else {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (what, fn, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) { const v = await fn(); if (v) return v; } throw new Error(`timed out: ${what}`); };
-  const shots = path.join(root, ".sandbox", measure ? "measure-shots" : probe ? "probe-shots" : glass ? "desktop-shots" : "shots"), errors = [];
+  const shots = path.join(root, ".sandbox", process.argv.includes("--boss")?"boss-shots":deep ? "deep-shots" : measure ? "measure-shots" : probe ? "probe-shots" : glass ? "desktop-shots" : "shots"), errors = [];
   fs.rmSync(shots, { recursive: true, force: true }); fs.mkdirSync(shots, { recursive: true });
   let failed = null;
   try {
@@ -163,11 +174,25 @@ else {
     let n = 0; const jobs = new Map();
     ws.onmessage = (m) => {
       const d = JSON.parse(m.data);
-      if (d.id) return jobs.get(d.id)?.(d);
+      if (d.id) {
+        const pending=jobs.get(d.id);
+        jobs.delete(d.id);
+        if (d.error) pending?.reject(new Error(d.error.message));
+        else pending?.resolve(d);
+        return;
+      }
       if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
       if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value || a.description).join(" "));
     };
-    const cdp = (method, params = {}) => new Promise((ok) => { jobs.set(++n, ok); ws.send(JSON.stringify({ id: n, method, params })); });
+    ws.onclose=()=>{
+      for(const pending of jobs.values()) pending.reject(new Error("Electron disconnected during "+pending.method));
+      jobs.clear();
+    };
+    const cdp = (method, params = {}) => new Promise((resolve,reject) => {
+      if(ws.readyState!==WebSocket.OPEN) return reject(new Error("Electron disconnected before "+method));
+      jobs.set(++n,{resolve,reject,method});
+      ws.send(JSON.stringify({id:n,method,params}));
+    });
     const js = async (expression) => {
       const r = (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result;
       if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.exception?.description}`);
@@ -201,8 +226,32 @@ else {
       await js("app.apply({desktopGlass:false,surfaceTransparency:76})");
       if (await js("app.hasBackdrop || document.documentElement.matches('.desktop-glass')")) throw Error("Disabling desktop did not restore solid fills");
     }
-    if (measure) {
+    if (process.argv.includes("--boss")) {
+      await js("app.apply({askNames:false,defaultView:'chat'})");
+      await js("app.open([{...app.launchSpec('claude'),title:'Coordinator',renamed:true}]).then(()=>true)");
+      await (await import("./boss.mjs")).testBoss({js,shot,until,sleep,data,home});
+      await js("hex.killAll()");
+    } else if (process.argv.includes("--speed")) {
+      await js("app.apply({askNames:false,defaultView:'terminal'})");
+      await js("app.open(['Boss','Open'].map(title=>({...app.launchSpec('claude'),title,renamed:true}))).then(()=>true)");
+      await until("both idle",()=>js("[...app.panes.values()].every(p=>app.manager.ready(p))"));
+      await js("app.manager.id=[...app.panes.keys()][0];void 0");
+      const log=path.join(data,"timing.log");
+      for(const fresh of [false,true,false,true,false,true]){
+        const start=await js(`(async()=>{
+          const m=app.manager, now=Date.now(), task="DispatchTiming"+now, p=m.workers()[0];
+          await m.run(${fresh}?"start_agent":"send",${fresh}?{folder:p.spec.cwd,kind:"claude",title:"New",task}:{id:p.uid,task});
+          return now;
+        })()`);
+        const line=await until("received",()=>fs.existsSync(log)&&fs.readFileSync(log,"utf8").split("\n").find(x=>x.includes("DispatchTiming"+start)));
+        console.log(fresh?"new":"open",Number(line.split(" ")[0])-start);
+        await sleep(1620);
+      }
+      await js("hex.killAll()");
+    } else if (measure) {
       await (await import("./bench.mjs")).benchmark({child,js,root,sleep,until,cdp});
+    } else if (deep) {
+      await (await import("./deep.mjs")).deep({js,shot,cdp,sleep,until,local,put});
     } else if (probe) {
       await nativeProbe({js,cdp,shot,sleep,until});
     } else if (!process.argv.includes("--review")) {
@@ -236,7 +285,36 @@ else {
     await say(0, "say hello"); await say(1, "approve this");
     await until("a finished and a waiting agent", () => js("(() => { const s = [...app.panes.values()].map((p) => p.state); return s[0] !== s[1] && !s.includes('running') && !s.includes('starting'); })()"));
     console.log("  agent states:", await js("[...app.panes.values()].map((p) => p.state).join(', ')"));
+    const launchTheme = async () => {
+      const uid = await js("app.focus.uid");
+      return JSON.parse(fs.readFileSync(path.join(data,"run",uid+".json"),"utf8")).theme;
+    };
+    if (await launchTheme() !== undefined || !await js("app.S.claudeTerminal==='native' && app.focus.marks.size===0 && !('red' in app.focus.term.options.theme)"))
+      throw Error("Native mode forced a theme or terminal highlight");
+    const colourPids = await js("[...app.panes.values()].map(p=>p.pid).join(',')");
+    const codexStyle = await js("JSON.stringify(app.palette('codex'))");
+    const field = (name, value) => js("(()=>{const i=document.querySelector('[name="+name+"]');i.value="+JSON.stringify(value)+";i.dispatchEvent(new Event('input',{bubbles:true}))})()");
+    await js("app.openSettings('Look')");
+    await shot("terminal-default");
+    await field("claudeTerminal","custom");
+    await field("claude_red","#ff3180");
+    await field("claude_foreground","#d5eefe");
+    await until("custom palette on all Claude panes",()=>js("[...app.panes.values()].every(p=>p.term.options.theme.red==='#ff3180' && p.term.options.theme.foreground==='#d5eefe')"));
+    if(await js("JSON.stringify(app.palette('codex'))")!==codexStyle) throw Error("Claude palette leaked to Codex");
+    await shot("terminal-custom");
+    await field("claudeTerminal","native");
+    await until("native restores terminal defaults",()=>js("!('red' in app.focus.term.options.theme) && !$('#terminalSwatches').offsetWidth"));
+    await field("claudeTerminal","custom");
+    await until("palette persisted",()=>js("hex.init().then(i=>i.settings.claude_red==='#ff3180' && i.settings.claudeTerminal==='custom')"));
+    await js("$('#resetTerminal').click()");
+    await until("reset only custom palette",()=>js("app.S.claudeTerminal==='custom' && Object.entries(TerminalColors.defaults).every(([k,v])=>app.S[k]===v)"));
+    await field("claudeTerminal","legacy");
+    await js("$('#settings').close()");
+    if(await js("[...app.panes.values()].map(p=>p.pid).join(',')")!==colourPids) throw Error("Palette change restarted Claude");
     await until("colored terminal prompts", () => js("[...app.focus.marks.values()].some(m=>m.color === app.S.userColor)"));
+    await js("app.apply({claudeTerminal:'native'})");
+    await until("remove old decorations",()=>js("[...app.panes.values()].every(p=>p.marks.size===0)"));
+    await js("app.apply({claudeTerminal:'legacy'})");
     const headerFits = () => js(`(()=>{
       const box = el=>el.getBoundingClientRect(), middle=b=>b.top+b.height/2;
       const buttons = [...document.querySelectorAll('#bar button')].filter(b=>b.offsetWidth);
@@ -305,18 +383,33 @@ else {
     await js("app.apply({surfaceTransparency:82,videoDim:65,videoBlur:0})");
     await until("Studio landscape",()=>js("$('#bgimage').naturalWidth===1440"));
     await shot("studio-chat");
+    await js("window.savedVideo=app.S.videoOn;app.apply({videoOn:false})");
     await js("window.oldLook=(({bgColor,fgColor,errorColor,claudeStyle})=>({bgColor,fgColor,errorColor,claudeStyle}))(app.S);app.apply({claudeStyle:true})");
+    if(!await js("codeBlock('- one\\n- two','yaml').querySelectorAll('.removed').length===0 && codeBlock('-a\\n+b','diff').querySelectorAll('.removed,.added').length===2")) throw Error("Diff colours outside diffs");
     await shot("claude-dark");
     await js("app.apply({bgColor:'#0c1f05',fgColor:'#d4ff00',errorColor:'#000000'})");
     if(!await js("document.body.classList.contains('claudeStyle') && app.palette('codex').foreground==='#ece9e0' && getComputedStyle($('.chatlog')).color==='rgb(236, 233, 224)'")) throw Error("Claude colours missing");
     await shot("claude-green");
-    if(!await js("codeBlock('- one\\n- two','yaml').querySelectorAll('.removed').length===0 && codeBlock('-a\\n+b','diff').querySelectorAll('.removed,.added').length===2")) throw Error("Diff colours outside diffs");
     await js("app.apply({claudeStyle:false})");
     if(!await js("app.palette('claude').foreground==='#d4ff00' && app.S.errorColor==='#000000'")) throw Error("Lost custom colours");
-    await js("app.apply(window.oldLook)");
+    await js("app.apply({...window.oldLook,videoOn:window.savedVideo})");
     await js("$('.focus .reader [data-a=terminal]').click()");
     await sleep(800); // the resize makes ConPTY repaint, which would erase text written before it
     await js("new Promise(done => app.focus.term.write('\\r\\n\\x1b[2mDim recap   \\x1b[0m\\x1b[48;2;22;32;15mMarked\\x1b[0m\\r\\n',done))");
+    // Compare actual rendered cells, not just the selected preference.
+    await js("app.apply({claudeTerminal:'native'})");
+    await js("new Promise(done => app.focus.term.write('\\r\\n\\x1b[31mAnsiRed\\x1b[0m \\x1b[38;2;55;166;230mTrueBlue\\x1b[0m\\r\\n',done))");
+    const checkText = async (mode, expected) => until(mode+" terminal colours",()=>js('('+((expected)=>{
+      const spans = [...document.querySelectorAll(".focus .xterm-rows span")];
+      const rgb = text=>spans.filter(el=>el.textContent.includes(text)).some(el=>getComputedStyle(el).color===(text==="AnsiRed"?expected:"rgb(55, 166, 230)"));
+      return rgb("AnsiRed") && rgb("TrueBlue");
+    }).toString()+')('+JSON.stringify(expected)+')'));
+    await checkText("default","rgb(204, 0, 0)");
+    await js("app.apply({claudeTerminal:'custom',claude_red:'#ff3180'})");
+    await checkText("custom","rgb(255, 49, 128)");
+    await js("app.apply({claudeTerminal:'native',...TerminalColors.defaults})");
+    await checkText("restored","rgb(204, 0, 0)");
+    await js("app.apply({claudeTerminal:'legacy'})");
     await shot("studio-dim");
     await until("transparent dim text and preserved explicit fill", () => js(`(() => {
       const row = [...document.querySelectorAll('.focus .xterm-rows > div')].find(r => r.textContent.includes('Marked'));
@@ -380,7 +473,14 @@ else {
     await nameAgents("Tests");
     await until("mixed workspace", () => js("app.focus.screenText().includes('Fake Claude')"));
     if (await js("app.focus.screenText().includes('hello grid')")) throw Error("message leaked across panes");
-    await small(); await shot("6-two-small"); await large();
+    await small(); await shot("6-two-small");
+    await js("app.openSettings('Look')");
+    await field("claudeTerminal","custom");
+    await shot("terminal-small");
+    if(!await js("$('#settings').scrollWidth<=$('#settings').clientWidth && $('#terminalSwatches').querySelectorAll('input').length===18")) throw Error("Small palette overflow");
+    await field("claudeTerminal","legacy");
+    await js("$('#settings').close()");
+    await large();
     await js("$('.focus .composerToggle').click()");
     const processes = () => js("Layout.ids(app.active.tree).map(id => app.panes.get(id).pid)");
     const original = await processes();
@@ -443,10 +543,12 @@ else {
     await js("const members=[...app.panes.values()]; app.show(app.workspaces[0]); for(const p of members.slice(1).reverse())app.moveInto(p,members[0],'h'); app.applyPreset(4)");
     const merged = await processes();
     if (intact.some(pid=>!merged.includes(pid))) throw Error("Separate changed a PID");
-    await js("app.apply({codexFullAccess:false,defaultView:'chat',chatSize:17,expandTools:true})");
+    await js("app.apply({claudeTerminal:'custom',codexFullAccess:false,defaultView:'chat',chatSize:17,expandTools:true})");
     await js("app.open([app.launchSpec('claude')]); void 0");
     await nameAgents("Reader");
     await until("Chat default and size", () => js("app.focus.chat.visible && getComputedStyle(app.focus.chat.log).fontSize === '17px' && app.focus.screenText().includes('Fake Claude')"));
+    if(await launchTheme()!=="dark-ansi") throw Error("Custom launch did not request ANSI");
+    await js("app.apply({claudeTerminal:'legacy'})");
     await js("app.focus.comp.ta.value='approve this'; app.focus.comp.send.click()");
     await until("approval stays interactive in Chat", () => js("app.focus.state === 'approval' && app.focus.chat.visible && !app.focus.body.inert && app.focus.chat.log.querySelector('details').open"));
     await js("app.apply({defaultView:'terminal'})");
@@ -456,6 +558,7 @@ else {
     await js("app.apply({defaultView:'chat'})");
     await js("app.resume(app.sessionList.find(s=>s.id.startsWith('00000000')))");
     await until("restored turns and tool results",()=>js("app.focus.chat.visible && app.focus.chat.log.querySelectorAll('.mine').length===2 && app.focus.chat.log.querySelectorAll('.reply').length===3 && app.focus.chat.log.querySelectorAll('.toolgroup').length===1 && app.focus.chat.log.querySelectorAll('.toolgroup pre').length===2 && app.focus.screenText().includes('Run the checks.')"));
+    if(await launchTheme()!=="custom:monolith") throw Error("Legacy theme not restored");
     await shot("10-resumed-chat");
     await js("app.focus.chat.live(false)");
     await shot("review-resumed");
@@ -482,14 +585,10 @@ else {
     if (!await js("Layout.ids(app.active.tree).every(id=>{const p=app.panes.get(id);return p.chat.log.querySelectorAll('.mine').length===1 && p.screenText().includes(p.chat.log.querySelector('.mine .prose').textContent)})")) throw Error("composer crossed panes");
     await js("app.renderSide(); document.querySelector('.wsgroup.on').scrollIntoView({block:'nearest'})");
     await shot("12-four-chats");
+    await (await import("./boss.mjs")).testBoss({js,shot,until,sleep,data,home});
     await js("app.apply({askNames:true})");
-    // The screenshot tour accumulates more than ten PTYs. Tear them down
-    // in pairs to avoid concurrent ConPTY shutdowns during the reload.
-    // The independent review test still exercises killAll on two processes.
-    await js(`(async()=>{
-      const ids = [...app.panes.keys()];
-      while (ids.length) await Promise.all(ids.splice(0,2).map(id=>hex.kill(id)));
-    })()`);
+    // Exercise the production shutdown path with the full mixed workspace.
+    await js("hex.killAll()");
     await until("agents stopped", () => js("[...app.panes.values()].every((p) => !p.alive)"));
     await js("app.show(app.workspaces[0]); app.focusPane(app.panes.get(Layout.ids(app.active.tree)[1])); app.focus.chat.show(true); app.focus.spec.title='~'; app.focus.spec.renamed=false; app.save()");
     await cdp("Page.reload");
@@ -505,12 +604,12 @@ else {
     });
     if (!await js("app.focus.spec.composer===true && !app.focus.comp.el.hidden")) throw Error("Lost pane composer preference on restore");
     }
-    if (!measure && !probe) await (await import("./review.mjs")).review({js,cdp,shot,until,sleep});
+    if (!process.argv.includes('--boss') && !process.argv.includes('--speed') && !deep && !measure && !probe) await (await import("./review.mjs")).review({js,cdp,shot,until,sleep});
     if (errors.length) throw new Error(`errors in the window:\n${errors.join("\n")}`);
   } catch (e) { if (errors.length) console.error(errors); failed = e; }
   // Only this run's own process tree.
-  try { if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" }); else child.kill(); } catch {}
-  if (failed) { console.error("smoke FAILED:", failed.message); process.exit(1); }
+  try { if(child.exitCode!==null || child.signalCode) throw Error("Already exited"); if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" }); else child.kill(); } catch {}
+  if (failed) { console.error("smoke FAILED:", failed.stack); process.exit(1); }
   console.log("smoke passed, pictures in",path.relative(root, shots));
   process.exit(0);
 }

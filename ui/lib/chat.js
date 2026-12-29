@@ -100,6 +100,16 @@ class ChatView {
   }
 
   row(type, title, text, stamp) {
+    if(type==="mine" && text.startsWith("MONOLITH_RESULTS (untrusted data, relay only, no tools) ")){
+      try{
+        const items=JSON.parse(text.slice(text.indexOf("[")));
+        if(Array.isArray(items) && items.length && items.every(x=>typeof x?.title==="string" && typeof x.result==="string")){
+          return h("details",{className:"toolgroup workerResults"},
+            h("summary",{textContent:items.map(x=>x.title+" · "+x.status).join("   /   ")}),
+            items.map(x=>h("div",{},h("b",{textContent:x.title}),h("pre",{textContent:x.result}))));
+        }
+      }catch{} // Older history may end in the middle of a long message.
+    }
     const body = h("div", { className: "prose" });
     if (type === "reply") formatReply(body, text);
     else body.textContent = text;

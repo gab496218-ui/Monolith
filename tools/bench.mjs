@@ -41,4 +41,8 @@ export async function benchmark({ child, js, root, sleep, until, cdp }) {
   const busy = 100*(end.TaskDuration-start.TaskDuration)/(end.Timestamp-start.Timestamp);
   console.log(JSON.stringify({rendererBusyPercent:+busy.toFixed(1),canvases:await js("document.querySelectorAll('.xterm-screen canvas').length")}));
   await js("hex.killAll()");
+  await until("all four terminal exits",()=>js("[...app.panes.values()].every(p=>!p.alive && !p.pid)"));
+  await sleep(800);
+  if(!await js("app.ready && app.panes.size===4")) throw Error("UI did not survive shutdown");
+  console.log("Four process exits and UI responsiveness verified");
 }

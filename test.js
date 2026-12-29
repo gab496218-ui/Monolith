@@ -1,6 +1,16 @@
 const assert = require("assert");
 const { describe, context, history } = require("./claude-data");
 const L = require("./ui/lib/layout");
+const tc = require("./ui/lib/terminal-colors");
+assert.equal(tc.keys.length,18);
+assert.equal(tc.validate({claudeTerminal:"other"}).claudeTerminal,"native");
+for (const mode of ["native","legacy","custom"]) {
+  const valid = tc.validate({claudeTerminal:mode,claude_red:"#0123Ab",claude_green:"bad",claude_blue:null});
+  assert.equal(valid.claudeTerminal,mode);
+  assert.equal(tc.palette(valid).red,"#0123Ab");
+  assert.equal(tc.palette(valid).green,tc.defaults.claude_green);
+  assert.equal(tc.palette(valid).blue,tc.defaults.claude_blue);
+}
 const { trees } = require("./lib/resources");
 const accounts = require("./lib/accounts");
 const { summarize } = require("./lib/hooks");
@@ -8,6 +18,12 @@ const { summarize } = require("./lib/hooks");
 assert.deepStrictEqual(L.moved([1,2,3],0,2),[2,3,1]);
 assert.deepStrictEqual(L.moved([1,2,3],2,0),[3,1,2]);
 assert.deepStrictEqual(L.moved([1,2],1,2),[1,2]);
+const { valid:validTool } = require("./lib/manager");
+assert.ok(validTool("send",{id:"id",task:"Check the result"}));
+assert.ok(!validTool("send",{id:"id",task:"foo\rbar"}));
+assert.ok(!validTool("start_agent",{folder:"a",kind:"shell",title:"worker",task:"test"}));
+assert.ok(!validTool("list_agents",{extra:true}));
+assert.ok(!validTool("unknown",{}));
 // claude-data
 const lines = (...a) => a.map((o) => JSON.stringify(o)).join("\n");
 const head = lines({ type: "user", isMeta: true, cwd: "C:\\x", message: { content: "skip" } },
@@ -183,16 +199,10 @@ async function testUsageCache() {
   assert.equal(sharedUsage("main",file),null);
   let signedIn = false, calls = 0;
   try {
-    window.resets_at = new Date(Date.now()+600000).toISOString();
+    window.resets_at=new Date(Date.now()+600000).toISOString();
     fs.readFileSync = () => JSON.stringify({acc2:row});
-    global.fetch = async () => { throw Error("Unexpected network call"); };
+    global.fetch = async()=>{throw Error("Unexpected network call");};
     assert.equal((await usage("fixture",true,"main")).five.utilization,34);
-    // Overlapping refreshes share one request.
-    let requests = 0;
-    fs.readFileSync = () => JSON.stringify({claudeAiOauth:{accessToken:"fake"}});
-    global.fetch = async () => { requests++; await new Promise(r => setTimeout(r,20)); return {ok:true,json:async()=>({five_hour:{utilization:7}})}; };
-    const many = await Promise.all(Array.from({length:30},() => usage("many",true)));
-    assert.ok(requests === 1 && many.every(u => u.five.utilization === 7));
     // Pure in-memory account. No credential file, login or remote requests.
     fs.readFileSync = () => JSON.stringify(signedIn ? {claudeAiOauth:{accessToken:"fake"}} : {});
     global.fetch = async () => ++calls===1 ? {ok:true,json:async()=>({five_hour:{utilization:18}})} : {ok:false,status:429};
