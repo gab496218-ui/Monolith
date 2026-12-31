@@ -136,7 +136,7 @@ async function requestUsage(dir) {
 
 // How much of each account's use came from this PC. The maths lives in PHASE's Claude page (one copy for both apps);
 // without that page, or if it fails, nothing extra is shown.
-const SPLIT = path.join(process.env.LOCALAPPDATA || "", "PHASE", "personal", "claude", "usage_split.py");
+const SPLIT = path.join(process.env.LOCALAPPDATA || path.join(HOME, ".local", "share"), "PHASE", "personal", "claude", "usage_split.py");
 function usageSplit(limits) {
   return new Promise((resolve) => {
     if (!fs.existsSync(SPLIT)) return resolve({});
@@ -148,7 +148,15 @@ function usageSplit(limits) {
   });
 }
 
-// Prompts typed into Claude (its own history.jsonl) and PowerShell's PSReadLine history, newest first.
+// Where the user's shell keeps its history, and how to get the command out of a line.
+function shellHistory(shell = path.basename(process.env.SHELL || "bash")) {
+  if (process.platform === "win32") return [path.join(process.env.APPDATA || "", "Microsoft", "Windows", "PowerShell", "PSReadLine", "ConsoleHost_history.txt"), (l) => l];
+  if (shell === "fish") return [path.join(process.env.XDG_DATA_HOME || path.join(HOME, ".local", "share"), "fish", "fish_history"), (l) => l.match(/^- cmd: (.*)/)?.[1] || ""];
+  if (shell === "zsh") return [path.join(HOME, ".zsh_history"), (l) => l.replace(/^: \d+:\d+;/, "")];
+  return [path.join(HOME, ".bash_history"), (l) => (/^#\d+$/.test(l) ? "" : l)];
+}
+
+// Prompts typed into Claude (its own history.jsonl) and the shell's own history, newest first.
 function history(dir) {
   const read = (file, bytes) => { try { return slice(file, bytes, true); } catch { return ""; } };
   const seen = new Set();
@@ -158,9 +166,9 @@ function history(dir) {
     seen.add(text);
     return [{ text: text.slice(0, 2000), project: e.project || "", at: e.timestamp || 0 }];
   }).slice(0, 300);
-  const ps = path.join(process.env.APPDATA || "", "Microsoft", "Windows", "PowerShell", "PSReadLine", "ConsoleHost_history.txt");
-  const shell = [...new Set(read(ps, 131072).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).reverse())].slice(0, 200);
+  const [file, command] = shellHistory();
+  const shell = [...new Set(read(file, 131072).split(/\r?\n/).map((l) => command(l).trim()).filter(Boolean).reverse())].slice(0, 200);
   return { claude, shell };
 }
 
-module.exports = { sharedUsage, sessions, sessionContext, usage, usageSplit, history, describe, context };
+module.exports = { sharedUsage, sessions, sessionContext, usage, usageSplit, history, shellHistory, describe, context };

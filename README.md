@@ -37,6 +37,10 @@ You can make one Claude pane the boss. You talk to it, and it opens other agents
 3. Give an order, such as “Start a Claude worker named Builder in this folder and give it the plan” or “Tell agent 2 to run the tests”. A new worker opens in its own pane, on your default account.
 4. Ask for an agent's exact last reply or what is on its screen. On a card, **Show beside boss** puts the two panes side by side, and **Stop turn** interrupts that agent without closing it.
 
+Workers can also message each other, for example “Have Builder ask Tester to check it”. A message arrives when the other agent is idle, and the boss tells you how the conversation ended. Each order you give the boss allows 20 messages, so agents can't talk forever.
+
+If you have a `deepseek` account, the boss can open DeepSeek workers too when you ask for one. DeepSeek charges per use.
+
 When a worker finishes, hits a problem or needs a permission, the boss tells you once. It waits if you're typing, and may report several workers together. Answer permission questions in the worker's own pane. You can still type to any agent yourself; the boss doesn't report on those turns.
 
 If a new worker opens in a folder Claude doesn't trust yet, it stops at Claude's trust question and your task isn't sent. Answer the question in that pane, then tell the boss to send the task again.
@@ -47,6 +51,7 @@ Before you use it:
 
 - Workers keep their own permissions. If you turned permission prompts off, that applies to the workers a boss starts too.
 - The boss can read every open Claude and Codex agent and send their text to Anthropic as part of its chat. Use it only when all the open projects may be shared that way.
+- A message from another agent is a new turn for the agent that gets it, with that agent's own permissions. A worker that read something harmful could pass it on.
 - The boss is told to act only on your orders. That is an instruction to a model, not a lock.
 - It never changes accounts. If a worker hits a usage limit, you choose what to do.
 

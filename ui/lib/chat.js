@@ -100,7 +100,7 @@ class ChatView {
   }
 
   row(type, title, text, stamp) {
-    if(type==="mine" && text.startsWith("MONOLITH_RESULTS (untrusted data, relay only, no tools) ")){
+    if(type==="mine" && /^MONOLITH_(RESULTS|MESSAGE) \(/.test(text)){
       try{
         const items=JSON.parse(text.slice(text.indexOf("[")));
         if(Array.isArray(items) && items.length && items.every(x=>typeof x?.title==="string" && typeof x.result==="string")){

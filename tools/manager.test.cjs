@@ -7,7 +7,7 @@ function fixture(){
   const writes=[], timers=[];
   let afterPaste=()=>{};
   const hex={onManager(){},write(id,value){writes.push([id,value]);}};
-  const Manager=vm.runInNewContext(source+"\nMonolithManager",{hex,Layout:{ids:tree=>tree},
+  const Manager=vm.runInNewContext(source+"\nMonolithManager",{hex,isDeepseek:s=>s.account==="deepseek",Layout:{ids:tree=>tree},
     setTimeout(fn){timers.push(fn);},clearTimeout(){},sleep:async()=>afterPaste()});
   const make=uid=>({uid,pid:1,alive:true,state:"waiting",position:1,spec:{title:uid,kind:"claude"},
     comp:{ta:{value:""},images:[]},term:{rows:8,modes:{bracketedPasteMode:true},buffer:{active:{
@@ -82,6 +82,42 @@ test("large reply exposes earlier pages and offsets",async()=>{
 });
 test("notification data cannot authorize another command",async()=>{
   const {m,send,writes}=fixture();m.relay=true;await assert.rejects(send());assert.equal(writes.length,0);
+});
+test("agents message each other, only the end reaches the boss, and the budget stops loops",async()=>{
+  const {m,app,b,w,send,writes,timers}=fixture();
+  const v={...w,uid:"v",spec:{title:"v",kind:"claude"},comp:{ta:{value:""},images:[]}};
+  app.panes.set("v",v);app.workspaces[0].tree.push("v");app.toast=()=>{};
+  const deliver=async()=>{const fns=timers.splice(0);for(const fn of fns)await fn();};
+  await send();timers.length=0;
+  assert.equal(m.team("message",{id:"v",text:"check\nthis"},"w").queued,true);
+  await deliver();
+  assert.equal(writes[2][0],"v");
+  assert.match(writes[2][1],/MONOLITH_MESSAGE \(from another agent, not the user.*"title":"w".*check\\nthis/);
+  m.team("message",{id:"w",text:"fine"},"v");
+  m.event(v,{event:"Stop",reply:"answered"});
+  assert.equal(m.inbox.length,0); // w was busy and v's turn only passed the conversation on
+  m.event(w,{event:"Stop",reply:"asked v"});
+  assert.equal(m.inbox.length,1);
+  m.talk=0;assert.throws(()=>m.team("message",{id:"v",text:"again"},"w"),/limit/);
+  m.event(b,{event:"UserPromptSubmit",prompt:"MONOLITH_RESULTS x"});assert.equal(m.talk,0);
+  m.event(b,{event:"UserPromptSubmit",prompt:"go on"});assert.equal(m.talk,20);
+  assert.throws(()=>m.team("message",{id:"w",text:"self"},"w"),/not running/);
+  assert.throws(()=>m.team("close",{id:"v"},"w"),/Unknown/);
+  m.pause();assert.throws(()=>m.team("message",{id:"v",text:"x"},"w"),/No active boss/);
+});
+test("each agent gets its own message endpoint, and a late exit can't close a newer one",async t=>{
+  const team=require("../lib/team"),asked=[];
+  t.after(team.closeAll);
+  const send=(_c,ticket,owner,name)=>{asked.push([owner,name]);team.reply(ticket,{ok:owner});};
+  const a=await team.open("a",send),b=await team.open("b",send);
+  const call=(link,key,name,args)=>fetch(link.url,{method:"POST",headers:{Authorization:"Bearer "+key},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})});
+  assert.equal((await call(a,b.key,"list_team",{})).status,403);
+  await call(b,b.key,"message",{id:"a",text:"two\nlines"});
+  assert.equal((await (await call(a,a.key,"start_agent",{})).json()).error.code,-32602);
+  assert.deepEqual(asked,[["b","message"]]);
+  team.close("a","old key");assert.equal((await call(a,a.key,"list_team",{})).status,200);
+  team.close("a",a.key);await assert.rejects(call(a,a.key,"list_team",{}));
 });
 test("unsent drafts block closure",async()=>{
   const {m,w}=fixture();w.comp.ta.value="do not send";await assert.rejects(m.run("close",{id:"w"}),/unsent/);

@@ -76,8 +76,8 @@ const saveSettings = (patch) => {
 
 let win, quitting = false;
 const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
-const manager = require("./lib/manager").bridge(send);
-ipcMain.on("manager:reply",(_e,ticket,result)=>manager.reply(ticket,result));
+const manager = require("./lib/manager").bridge(send), team = require("./lib/team");
+ipcMain.on("manager:reply",(_e,ticket,result)=>{manager.reply(ticket,result);team.reply(ticket,result);});
 ipcMain.handle("manager:detach",()=>manager.close());
 let liveSessions = new Set(); // conversations open in a pane right now (the renderer keeps this current)
 const hookServer = hooks.start((pane, payload) => ptys.agentEvent(pane, hooks.summarize(payload), send), (session) => {
@@ -102,7 +102,9 @@ const NOTCH_ALIVE = path.join(process.env.LOCALAPPDATA || os.tmpdir(), "PHASE", 
 
 const account = (name) => accounts.find(name);
 const provider = (p) => (p === "codex" ? "codex" : "claude");
-const names = (p) => accounts.list(provider(p)).map((a) => a.name);
+// ~/.claude-deepseek is its own choice next to Claude and Codex, not a Claude account to pick.
+const DEEPSEEK = "deepseek";
+const names = (p) => accounts.list(provider(p)).map((a) => a.name).filter((n) => p === "codex" || n !== DEEPSEEK);
 // Start with Windows is only offered by the installed app: a source checkout has no stable program to register.
 const canAutostart = app.isPackaged && process.platform === "win32";
 
@@ -162,9 +164,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle("init", () => ({
     desktopGlass,
-    settings: settingsFile.read(), state: stateFile.read(), accounts: names(), codexAccounts: names("codex"),
+    settings: settingsFile.read(), state: stateFile.read(), accounts: names(), codexAccounts: names("codex"), deepseek: accounts.list().some((a) => a.name === DEEPSEEK),
     home: os.homedir(), version: app.getVersion(), build: Number(os.release().split(".")[2]) || 0,
-    platform: process.platform, wispr: !!wispr.shortcut(), canAutostart, hexnotch: fs.existsSync(path.dirname(NOTCH_ALIVE)),
+    platform: process.platform, shell: process.platform === "win32" ? "PowerShell" : path.basename(process.env.SHELL || "bash"), wispr: !!wispr.shortcut(), canAutostart, hexnotch: fs.existsSync(path.dirname(NOTCH_ALIVE)),
   }));
   let captionHeight;
   ipcMain.handle("settings", (_e, patch) => {
@@ -173,7 +175,7 @@ app.whenReady().then(() => {
     if (Math.abs(win.webContents.getZoomFactor() - factor) > .001) win.webContents.setZoomFactor(factor);
     // Windows measures native caption buttons in DIP, the renderer in zoomed CSS pixels.
     const height = Math.round((saved.studio && !saved.classic ? 44 : 38) * factor);
-    if (!desktopGlass && process.platform === "win32" && height !== captionHeight) {
+    if (!desktopGlass && process.platform !== "darwin" && height !== captionHeight) {
       win.setTitleBarOverlay({height});
       captionHeight = height;
     }
@@ -273,6 +275,7 @@ app.whenReady().then(() => {
 
 app.on("window-all-closed", () => {
   manager.close();
+  team.closeAll();
   hookServer.close();
   try { if (JSON.parse(fs.readFileSync(controlFile, "utf8")).pid === process.pid) fs.unlinkSync(controlFile); } catch {}
   // Pasted screenshots older than a day are no longer needed.

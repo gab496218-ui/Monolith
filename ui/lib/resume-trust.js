@@ -10,7 +10,7 @@ function readTrustChoice(lines, account, cwd) {
   const yes = folder ? "Yes, I trust this folder" : combined
     ? "Yes, I trust this repository and my home folder" : "Yes, I trust this repository";
   const note = text.length === 5 ? text.shift() : "";
-  if (!root || !/^[a-z]:[\\/]/i.test(root) || /[<>|…]/.test(root)) return null;
+  if (!root || !/^(?:[a-z]:[\\/]|\/(?!.*\\))/i.test(root) || /[<>|…]/.test(root)) return null;
   const samePath = (a,b) => a.replaceAll("\\","/") === b.replaceAll("\\","/");
   if (note.startsWith("Opened from ")) {
     if (!samePath(note.slice(12),cwd) || !cwd.replaceAll("\\","/").startsWith(root.replaceAll("\\","/")+"/")) return null;
