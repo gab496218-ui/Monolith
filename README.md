@@ -1,6 +1,6 @@
 # MONOLITH
 
-A Windows app for running several Claude Code and Codex agents side by side, on as many accounts as you have.
+A Windows and Linux app for running several Claude Code and Codex agents side by side, on as many accounts as you have.
 
 ![Four agents in one window](docs/grid.png)
 
@@ -15,6 +15,16 @@ Free and open source, by HEXOR_8. MONOLITH is unofficial and isn't connected to 
 The installer isn't code-signed, so Windows SmartScreen may warn you. Choose **More info → Run anyway** if you trust the download. The release page lists its SHA-256 so you can check the file first.
 
 ![Setup screen](docs/setup.png)
+
+### Linux
+
+The Linux version was made by [Gab](https://github.com/gab496218-ui). It is newer than the Windows one and has been used day to day only on CachyOS (Arch) with KDE Plasma on Wayland, on a 64-bit Intel/AMD PC. Tell us if something is off on your system.
+
+1. Install Claude Code, Codex, or both.
+2. Download `MONOLITH-VERSION-linux-x64.tar.gz` from [Releases](https://github.com/hexor8/monolith/releases) and unpack it.
+3. Run `./install.sh` in the unpacked folder. It installs for your user only and never asks for root. `./install.sh --remove` uninstalls it and keeps your settings.
+
+If MONOLITH won't start and the terminal mentions the SUID sandbox, your system blocks the sandbox Electron uses. Ubuntu 24.04 and newer do this for apps that aren't installed as a package. [Electron's notes](https://github.com/electron/electron/issues/42510) explain the choices.
 
 ## More than one account
 
@@ -37,9 +47,9 @@ You can make one Claude pane the boss. You talk to it, and it opens other agents
 3. Give an order, such as “Start a Claude worker named Builder in this folder and give it the plan” or “Tell agent 2 to run the tests”. A new worker opens in its own pane, on your default account.
 4. Ask for an agent's exact last reply or what is on its screen. On a card, **Show beside boss** puts the two panes side by side, and **Stop turn** interrupts that agent without closing it.
 
-Workers can also message each other, for example “Have Builder ask Tester to check it”. A message arrives when the other agent is idle, and the boss tells you how the conversation ended. Each order you give the boss allows 20 messages, so agents can't talk forever.
+Workers can also message each other, for example “Have Builder ask Tester to check it”. Only agents the boss has given an order can do this; your other open agents are left alone. A message arrives when the other agent is idle, and the boss tells you how the conversation ended. Each order you give the boss allows 20 messages, so agents can't talk forever.
 
-If you have a `deepseek` account, the boss can open DeepSeek workers too when you ask for one. DeepSeek charges per use.
+If you set up [DeepSeek](#deepseek), the boss can open DeepSeek workers too when you ask for one. DeepSeek charges per use.
 
 When a worker finishes, hits a problem or needs a permission, the boss tells you once. It waits if you're typing, and may report several workers together. Answer permission questions in the worker's own pane. You can still type to any agent yourself; the boss doesn't report on those turns.
 
@@ -51,9 +61,20 @@ Before you use it:
 
 - Workers keep their own permissions. If you turned permission prompts off, that applies to the workers a boss starts too.
 - The boss can read every open Claude and Codex agent and send their text to Anthropic as part of its chat. Use it only when all the open projects may be shared that way.
+- Workers that message each other see the names, folders and messages of the others on the boss's team. If one of them runs on Codex or DeepSeek, that text goes to OpenAI or DeepSeek.
 - A message from another agent is a new turn for the agent that gets it, with that agent's own permissions. A worker that read something harmful could pass it on.
 - The boss is told to act only on your orders. That is an instruction to a model, not a lock.
 - It never changes accounts. If a worker hits a usage limit, you choose what to do.
+
+## DeepSeek
+
+Claude Code can run on DeepSeek's models with your own DeepSeek API key. To get **DeepSeek** as a choice next to Claude and Codex:
+
+1. In your home folder, make a folder called `.claude-deepseek` with an empty file in it called `.monolith-account`.
+2. In the same folder, make a `settings.json` and list the variables from [DeepSeek's Claude Code guide](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/) under `env`, like this: `{"env": {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic", "ANTHROPIC_AUTH_TOKEN": "your key"}}`. Add the model variables from the guide too. Your key is stored in that file, so don't share it.
+3. Restart MONOLITH.
+
+The name `deepseek` is kept for this, so don't use it for a normal Claude account.
 
 ## Claude terminal colours
 
@@ -99,14 +120,14 @@ Claude and Codex ask before they run things, as usual. Two switches in **Setting
 - Sign-in happens inside the official Claude and Codex tools. MONOLITH never asks for a password.
 - To show usage, MONOLITH reads the login Claude Code saved on your PC and sends it to `api.anthropic.com`, nowhere else. That usage address isn't documented, so the bars may stop working one day.
 - MONOLITH has no analytics and no server of its own. Claude and Codex contact their own services.
-- Chats stay where Claude and Codex save them. MONOLITH's settings and layouts are in `%APPDATA%\MONOLITH`. Uninstalling leaves that folder in place; delete it to start fresh.
+- Chats stay where Claude and Codex save them. MONOLITH's settings and layouts are in `%APPDATA%\MONOLITH`, or `~/.config/MONOLITH` on Linux. Uninstalling leaves that folder in place; delete it to start fresh.
 - Agent status arrives through a local address (`127.0.0.1`) protected by a random key.
 
 ## If something goes wrong
 
 **"Not installed on this PC", but it is.** Press **Check again**. If that doesn't help, close MONOLITH and open it again.
 
-**Codex says Connected, never Finished.** Connected means Codex is running. MONOLITH can tell when Codex finishes a turn only if Node.js is installed in its usual place, `C:\Program Files\nodejs`. The card then shows **Finished · New** until you open that pane. Without it, MONOLITH judges from the screen, only for orders the boss sent, and marks the result **Finished (estimated)**. For the panes it opens, MONOLITH uses Codex's `notify` setting, so a `notify` program of your own won't run there. Your Codex settings file isn't changed.
+**Codex says Connected, never Finished.** Connected means Codex is running. MONOLITH can tell when Codex finishes a turn only if Node.js is installed in its usual place, `C:\Program Files\nodejs`, or on your PATH on Linux. The card then shows **Finished · New** until you open that pane. Without it, MONOLITH judges from the screen, only for orders the boss sent, and marks the result **Finished (estimated)**. For the panes it opens, MONOLITH uses Codex's `notify` setting, so a `notify` program of your own won't run there. Your Codex settings file isn't changed.
 
 **Usage says Rate limited.** The bars update again after a while. Your agents aren't affected.
 
@@ -114,7 +135,7 @@ Found a bug? [Open an issue](https://github.com/hexor8/monolith/issues). Leave o
 
 ## Build it yourself
 
-You need Windows and Node.js 22 or newer.
+You need Windows or Linux, and Node.js 22 or newer.
 
 ```
 npm ci
@@ -124,7 +145,20 @@ npm run dist      # builds the installer into dist/
 npm start         # runs it with your real accounts
 ```
 
-It's Electron, xterm.js and node-pty with plain JavaScript and no build step. Only Windows has been tested.
+It's Electron, xterm.js and node-pty with plain JavaScript and no build step.
+
+On Linux, node-pty has to be compiled, so you also need Python 3, make and a C++ compiler:
+
+```
+npm ci
+node node_modules/electron/install.js            # npm may skip this step
+(cd node_modules/node-pty && npx node-gyp rebuild)
+npm run dist:linux                               # builds the tar.gz into dist/
+```
+
+## Credits
+
+- [Gab (@gab496218-ui)](https://github.com/gab496218-ui): the Linux version, DeepSeek as its own choice, and agents messaging each other ([#1](https://github.com/hexor8/Monolith/pull/1)).
 
 ## Licence
 

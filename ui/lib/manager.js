@@ -84,7 +84,7 @@ class MonolithManager {
     try{
       this.pause();
       this.inbox=[]; this.mail=[]; this.jobs.clear(); this.relay=false;
-      for(const x of this.workers())x.bossStatus="";
+      for(const x of this.agents()){x.bossStatus="";x.team=false;}
       await hex.detachManager();
       this.id=p?.uid;
       for(const agent of this.agents())this.number(agent);
@@ -144,12 +144,15 @@ class MonolithManager {
   team(name,args,from){
     const me=this.workers().find(p=>p.uid===from);
     if(!this.active || !me)throw Error("No active boss. Agents can message each other only while the user has a boss running.");
-    if(name==="list_team")return {you:from,messagesLeft:this.talk,agents:this.agents().filter(p=>p!==me).map(p=>({
+    // Without this, one agent could start turns in the user's unrelated projects.
+    if(!me.team)throw Error("You are not on the boss's team. Only agents the boss gave an order can message each other.");
+    const team=this.agents().filter(p=>p!==me && (p===this.pane || p.team));
+    if(name==="list_team")return {you:from,messagesLeft:this.talk,agents:team.map(p=>({
       id:p.uid,number:this.number(p),title:p.spec.title,kind:isDeepseek(p.spec)?"deepseek":p.spec.kind,boss:p===this.pane,
       folder:p.spec.cwd,state:this.label(p)||p.statusLabel}))};
     if(name!=="message")throw Error("Unknown control.");
-    const to=this.agents().find(p=>p!==me && p.uid===args.id);
-    if(!to?.alive)throw Error("That agent is not running. Check list_team.");
+    const to=team.find(p=>p.uid===args.id);
+    if(!to?.alive)throw Error("That agent is not running or not on the boss's team. Check list_team.");
     if(this.talk<1)throw Error("Message limit reached. Finish and report. The next order to the boss allows more.");
     this.talk--;
     const job=this.jobs.get(from);
@@ -160,13 +163,12 @@ class MonolithManager {
   }
   mailSoon(){
     if(this.mailTimer || !this.mail.length || !this.active)return;
-    this.mailTimer=setTimeout(async()=>{
-      this.mailTimer=null;
+    this.mailTimer=setTimeout(async()=>{ // stays set until the round ends, so two rounds never overlap
       const gen=this.generation, current=()=>this.active && this.generation===gen;
       for(const uid of new Set(this.mail.map(m=>m.to))){
-        if(!current())return;
+        if(!current())break;
         const p=this.workers().find(x=>x.uid===uid);
-        if(p?.alive && !this.ready(p))continue;
+        if(p?.alive && (this.pending.has(uid) || !this.ready(p)))continue; // the boss's own order goes first
         const batch=this.mail.filter(m=>m.to===uid).map(({to,...m})=>m);
         this.mail=this.mail.filter(m=>m.to!==uid);
         if(!p?.alive){this.inbox.push(...batch.map(m=>({...m,status:"Message not delivered, agent closed"})));this.flushSoon();continue;}
@@ -176,6 +178,7 @@ class MonolithManager {
           if(job)job.peer=true;
         }catch(e){this.app.toast(e.message,"bad");} // like a cancelled order: left visible, never sent twice
       }
+      this.mailTimer=null;
       this.mailSoon();
     },300);
   }
@@ -248,6 +251,7 @@ class MonolithManager {
   ready(p){return !this.reason(p);}
   async dispatch(p,task,current){
     if(!p || p.dispatching || this.pending.has(p.uid) || this.jobs.has(p.uid))throw Error("Agent is busy.");
+    p.team=true;
     const until=Date.now()+5300;
     if((p.state==="running" && p.spec.kind==="claude") || (p.spec.kind==="codex" && p.term && this.busyCodex(p)))
       throw Error("Agent is busy. Nothing sent.");

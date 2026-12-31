@@ -8,7 +8,7 @@ function fixture(){
   let afterPaste=()=>{};
   const hex={onManager(){},write(id,value){writes.push([id,value]);}};
   const Manager=vm.runInNewContext(source+"\nMonolithManager",{hex,isDeepseek:s=>s.account==="deepseek",Layout:{ids:tree=>tree},
-    setTimeout(fn){timers.push(fn);},clearTimeout(){},sleep:async()=>afterPaste()});
+    setTimeout(fn){return timers.push(fn);},clearTimeout(){},sleep:async()=>afterPaste()});
   const make=uid=>({uid,pid:1,alive:true,state:"waiting",position:1,spec:{title:uid,kind:"claude"},
     comp:{ta:{value:""},images:[]},term:{rows:8,modes:{bracketedPasteMode:true},buffer:{active:{
       cursorX:2,cursorY:0,baseY:0,viewportY:0,length:1,getLine:()=>({translateToString:()=>"> "})
@@ -89,7 +89,14 @@ test("agents message each other, only the end reaches the boss, and the budget s
   app.panes.set("v",v);app.workspaces[0].tree.push("v");app.toast=()=>{};
   const deliver=async()=>{const fns=timers.splice(0);for(const fn of fns)await fn();};
   await send();timers.length=0;
+  assert.throws(()=>m.team("message",{id:"v",text:"hi"},"w"),/not on the boss's team/); // the boss never used v
+  assert.equal(m.team("list_team",{},"w").agents.some(a=>a.id==="v"),false);
+  assert.throws(()=>m.team("list_team",{},"v"),/not on the boss's team/);
+  v.team=true;
   assert.equal(m.team("message",{id:"v",text:"check\nthis"},"w").queued,true);
+  m.pending.set("v",()=>{}); // the boss's own order is still waiting to be entered
+  await deliver();assert.equal(writes.length,2);
+  m.pending.delete("v");
   await deliver();
   assert.equal(writes[2][0],"v");
   assert.match(writes[2][1],/MONOLITH_MESSAGE \(from another agent, not the user.*"title":"w".*check\\nthis/);
@@ -104,6 +111,17 @@ test("agents message each other, only the end reaches the boss, and the budget s
   assert.throws(()=>m.team("message",{id:"w",text:"self"},"w"),/not running/);
   assert.throws(()=>m.team("close",{id:"v"},"w"),/Unknown/);
   m.pause();assert.throws(()=>m.team("message",{id:"v",text:"x"},"w"),/No active boss/);
+});
+test("mail is delivered once even when another delivery is asked for halfway",async()=>{
+  const {m,app,w,writes,timers,during}=fixture();
+  const v={...w,uid:"v",team:true,spec:{title:"v",kind:"claude"},comp:{ta:{value:""},images:[]}};
+  app.panes.set("v",v);app.workspaces[0].tree.push("v");app.toast=()=>{};w.team=true;
+  m.team("message",{id:"v",text:"one"},"w");
+  let asked=0;during(()=>{asked=timers.length;m.mail.push({to:"v",title:"w",id:"w",status:"Message",result:"two"});m.mailSoon();asked=timers.length-asked;});
+  await timers.shift()();
+  assert.equal(asked,0);
+  assert.equal(writes.filter(x=>/MONOLITH_MESSAGE/.test(x[1])).length,1);
+  assert.equal(m.mail.length,1);assert.ok(m.mailTimer); // the second one waits for its own turn
 });
 test("each agent gets its own message endpoint, and a late exit can't close a newer one",async t=>{
   const team=require("../lib/team"),asked=[];
