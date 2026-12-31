@@ -38,7 +38,7 @@ export async function testBoss({js,shot,until,sleep,data,home}) {
   assert.equal(list.agents.find(a=>a.id===id).folder,folder);
   assert.ok(await js(p+".spec.account===app.S.account"));
   await until("card visible",()=>js("document.querySelectorAll('.quickWorker').length>0"));
-  assert.ok(await js("document.querySelector('[data-uid=\\\""+id+"\\\"].agent')!==null"));
+  await until("worker card",()=>js("document.querySelector('[data-uid=\\\""+id+"\\\"].agent')!==null"));
   assert.equal(commands().filter(c=>c.text===task).length,1);
   await js("app.manager.pane.comp.ta.value='Draft for the boss'");
   await idle(id);
@@ -118,8 +118,20 @@ export async function testBoss({js,shot,until,sleep,data,home}) {
   await run("close",{id:second.id});
   assert.equal(await js("app.panes.has("+JSON.stringify(second.id)+")"),false);
   assert.equal(await js(p+".pid"),pid);
+  // Agents talk to each other: the real endpoint, a true sender, and the boss hears only the end of it.
+  const seen=()=>commands().filter(c=>c.text.startsWith("MONOLITH_MESSAGE"));
+  const fourth=await start("Checker","claude","Get ready");
+  await idle(fourth.id);await idle(boss);
+  await send(id,"Message "+fourth.id+" Is the menu fine?");
+  await until("message delivered",()=>seen().length===1);
+  assert.equal(seen()[0].id,await js(pane(fourth.id)+".spec.sessionId"));
+  assert.deepEqual(JSON.parse(seen()[0].text.slice(seen()[0].text.indexOf("["))),[{title:"Builder",id,status:"Message",result:"Is the menu fine?"}]);
+  await idle(fourth.id);await idle(id);
+  await until("conversation reported",()=>reports().at(-1).text.includes("Checker"));
+  await idle(boss);
+  await js(pane(fourth.id)+".chat.log.querySelector('.workerResults')?true:Promise.reject(Error('message card'))");
   await js("app.manager.select(null)");
   assert.equal(await js("!!app.manager.id"),false);
-  console.log("Boss controls, exact multiline paste on both CLIs, one-shot results, drafts, stop, limits, permission and close passed");
+  console.log("Boss controls, exact multiline paste on both CLIs, one-shot results, drafts, stop, limits, permission and close, and agent messages passed");
 }
 

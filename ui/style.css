@@ -407,6 +407,7 @@ body:not(.classic) .pcomp .box { background:var(--panel); }
 .reading .pbody { visibility:hidden; pointer-events:none; }
 .pane, .agent { --provider:var(--accent); }
 [data-kind=codex] { --provider:var(--codex); }
+[data-provider=deepseek] { --provider:#4d6bfe; }
 .agent .provider, body:not(.classic) .agent.on .aname, body:not(.classic) .pane.focus .ptitle { color:var(--provider); }
 .pane .send { background:var(--provider); }
 .switch-view { border-radius:5px; color:var(--provider); padding:3px 7px; font-weight:600; font-size:12px; }

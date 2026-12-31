@@ -11,17 +11,23 @@ const hook = (name, extra = {}) => {
   return url && fetch(url, { method: "POST", body: JSON.stringify({ hook_event_name: name, session_id: id, cwd: process.cwd(), ...extra }) }).catch(() => {});
 };
 // Exercise the same authenticated HTTP transport Claude receives, without a real profile.
+let rpc;
 if(args.includes("--mcp-config")) (async()=>{
   const config=JSON.parse(fs.readFileSync(opt("--mcp-config"),"utf8")).mcpServers.monolith;
   const call=async(method,params={})=>{
     const response=await fetch(config.url,{method:"POST",headers:{"Content-Type":"application/json",
-      Authorization:config.headers.Authorization.replace("${MONOLITH_MANAGER_KEY}",process.env.MONOLITH_MANAGER_KEY)},
+      Authorization:config.headers.Authorization.replace(/\$\{(MONOLITH_\w+_KEY)\}/,(_,k)=>process.env[k])},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
     return (await response.json()).result;
   };
+  rpc=async(name,args)=>JSON.parse((await call("tools/call",{name,arguments:args})).content[0].text);
   if((await fetch(config.url)).status!==403) throw Error("Authorization");
   await call("initialize",{protocolVersion:"2025-06-18"});
   const names=(await call("tools/list")).tools.map(t=>t.name);
+  if(process.env.MONOLITH_TEAM_KEY){
+    if(names.join()!=="list_team,message")throw Error("Team tools");
+    return;
+  }
   if(names.join()!=="list_agents,start_agent,send,read,show,stop,close")throw Error("Tools");
   const result=await call("tools/call",{name:"list_agents",arguments:{}});
   if(!JSON.parse(result.content[0].text).boss)throw Error("No boss");
@@ -94,6 +100,10 @@ rl.on("line", async (raw) => {
     return rl.prompt();
   }
   if(text.startsWith("Hold open"))return;
+  if(text.startsWith("Message ")){
+    const [,to,...words]=text.split(" ");
+    console.log(JSON.stringify(await rpc("message",{id:to,text:words.join(" ")})));
+  }
   if(text.startsWith("MONOLITH_RESULTS")){
     await hook("Stop",{last_assistant_message:"Results relayed."});rl.prompt();return;
   }

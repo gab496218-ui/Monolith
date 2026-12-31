@@ -94,8 +94,8 @@ const app = {
     const pending = specs.filter(s => ["claude", "codex"].includes(s.kind) && (!s.title?.trim() || s.title.trim() === "~"));
     if (!pending.length) return true;
     const fields = pending.map((s, i) => ({
-      name: "agent" + i, label: (s.kind === "codex" ? "Codex" : "Claude") + " · " + shortPath(s.cwd, this.info.home),
-      value: (s.kind === "codex" ? "Codex " : "Claude ") + (this.panes.size + i + 1), agentName: true
+      name: "agent" + i, label: (s.kind === "codex" ? "Codex" : isDeepseek(s) ? "DeepSeek" : "Claude") + " · " + shortPath(s.cwd, this.info.home),
+      value: (s.kind === "codex" ? "Codex " : isDeepseek(s) ? "DeepSeek " : "Claude ") + (this.panes.size + i + 1), agentName: true
     }));
     const result = await this.form(pending.length === 1 ? "Name your agent" : "Name your agents", fields, action);
     if (!result) return false;
@@ -198,7 +198,7 @@ const app = {
     const w = this.wsOf(p);
     if (!w) return;
     const s = p.spec;
-    const spec = { kind: kind || (s.kind === "login" ? "shell" : s.kind), cwd: s.cwd, codexAccount: s.kind === "codex" ? s.codexAccount : this.S.codexAccount, account: kind === "claude" && s.kind !== "claude" ? this.S.account : s.account, model: s.model, effort: s.effort };
+    const spec = { kind: kind || (s.kind === "login" ? "shell" : s.kind), cwd: s.cwd, codexAccount: s.kind === "codex" ? s.codexAccount : this.S.codexAccount, account: kind === "claude" && (s.kind !== "claude" || isDeepseek(s)) ? this.S.account : s.account, model: s.model, effort: s.effort };
     if (!await this.nameAgents([spec]) || !this.panes.has(p.uid)) return;
     const n = new Pane(this, spec);
     this.panes.set(n.uid, n);
@@ -214,12 +214,12 @@ const app = {
   splitPicker(p, dir, anchor) {
     const w = this.wsOf(p);
     if (!w) return;
-    const here = new Set(Layout.ids(w.tree)), acct = p.spec.kind === "claude" ? p.spec.account : this.S.account;
+    const here = new Set(Layout.ids(w.tree)), acct = p.spec.kind === "claude" && !isDeepseek(p.spec) ? p.spec.account : this.S.account;
     const running = [...this.panes.values()].filter((x) => !here.has(x.uid) && x.alive);
     this.menu(anchor, [{ head: dir === "h" ? "Split right" : "Split down" },
       [`New Claude agent  ·  ${acct}`, () => this.split(p, dir, "claude")],
       ["New Codex agent", () => this.split(p, dir, "codex")],
-      ["New PowerShell", () => this.split(p, dir, "shell")],
+      ["New " + this.info.shell, () => this.split(p, dir, "shell")],
       ...(running.length ? [null, { head: "Move a running agent here" }, ...running.map((x) => [`${x.spec.title}  ·  ${STATES[x.state][0]}`, () => this.moveInto(x, p, dir)])] : [])]);
   },
   // Moves a pane (process and all) out of its tab and next to p. Nothing restarts.
@@ -311,7 +311,7 @@ const app = {
       const previous = additions.at(-1) || this.panes.get(ids.at(-1)).spec;
       const kind = provider === "alternate" ? (previous.kind === "claude" ? "codex" : "claude")
         : provider || (base.kind === "login" ? "claude" : base.kind);
-      additions.push({ kind, cwd: base.cwd, codexAccount: base.kind === "codex" ? base.codexAccount : this.S.codexAccount, account: base.kind === "claude" ? base.account : this.S.account, model: base.model, effort: base.effort });
+      additions.push({ kind, cwd: base.cwd, codexAccount: base.kind === "codex" ? base.codexAccount : this.S.codexAccount, account: base.kind === "claude" && !(provider && isDeepseek(base)) ? base.account : this.S.account, model: base.model, effort: base.effort });
     }
     if (!await this.nameAgents(additions)) return;
     for (const spec of additions) {
@@ -847,7 +847,7 @@ const app = {
   agentCard(p, n) {
     const s = p.spec, open = this.openCard === p.uid;
     const label = this.manager.label(p) || (p.done ? "Finished · New" : !this.S.classic && p.state === "waiting" && !p.finished ? "Ready" : p.statusLabel);
-    const provider = s.kind === "claude" ? "Claude" : s.kind === "codex" ? "Codex" : s.kind === "login" ? "Sign in" : "PowerShell";
+    const provider = isDeepseek(s) ? "DeepSeek" : s.kind === "claude" ? "Claude" : s.kind === "codex" ? "Codex" : s.kind === "login" ? "Sign in" : this.info.shell;
     const act = (name, title, fn) => ibtn(name, title, (e) => { e.stopPropagation(); fn(); }, "icon xs");
     const agent = ["claude","codex"].includes(s.kind);
     if(agent) p.el.querySelector(".ptitle").textContent=p.displayTitle;
@@ -867,7 +867,7 @@ const app = {
       this.openCard = this.openCard === p.uid ? null : p.uid;
       this.renderSide();
     };
-    const card = h("div", { className: `agent ${p === this.focus ? "on" : ""} ${open ? "open" : ""}`, dataset: { uid: p.uid, kind: s.kind, state: p.el.dataset.state }, tabIndex: 0, role: "button", ariaExpanded: String(open),
+    const card = h("div", { className: `agent ${p === this.focus ? "on" : ""} ${open ? "open" : ""}`, dataset: { uid: p.uid, kind: s.kind, state: p.el.dataset.state, ...(isDeepseek(s) && { provider: "deepseek" }) }, tabIndex: 0, role: "button", ariaExpanded: String(open),
       onpointerdown: e => this.beginMove(e,this.wsOf(p),Layout.ids(this.wsOf(p).tree).length>1 ? p.uid : null),
       title: "Click to focus · Double-click or Space for details",
       onclick: (e) => {
@@ -908,7 +908,7 @@ const app = {
       card.querySelector(".arow").insertBefore(quick,tools);
       card.querySelector(".sub").append(tools);
     }
-    if (this.studio) card.insertAdjacentHTML("afterbegin", providerMark(s.kind));
+    if (this.studio) card.insertAdjacentHTML("afterbegin", providerMark(s));
     if (open) {
       const rows = [["Doing", p.activity], ["Folder", s.cwd], ["Model", s.kind === "claude" ? s.model || "default" : ""], ["Running for", p.startedAt && p.alive ? dur(p.startedAt) : ""],
         ["Last activity", p.lastActivity ? `${ago(p.lastActivity)} ago` : ""], ["PID", p.pid ? String(p.pid) : ""], ["Exit code", p.exitCode != null ? String(p.exitCode) : ""], ["Session", s.sessionId || ""]].filter(([, v]) => v);
@@ -1093,24 +1093,29 @@ const app = {
 
   // ================================================================ home
   updateProvider() {
-    const codex = $("#provider").value === "codex";
-    for (const id of ["account", "model", "effort", "history"]) $("#" + id).hidden = codex;
+    const codex = $("#provider").value === "codex", deepseek = $("#provider").value === "deepseek";
+    for (const id of ["account", "model", "effort"]) $("#" + id).hidden = codex || deepseek;
+    $("#history").hidden = codex;
     $("#codexAccount").hidden = !codex;
     const count = +$("#count").value;
-    $("#go").textContent = count > 1 ? "Start " + count + " agents" : codex ? "Start Codex" : "Start Claude";
+    $("#go").textContent = count > 1 ? "Start " + count + " agents" : codex ? "Start Codex" : deepseek ? "Start DeepSeek" : "Start Claude";
     $("#contBtn").textContent = codex ? "Resume Codex…" : "Continue last";
     $("#access").hidden = !codex;
     $("#access").textContent = this.S.codexFullAccess ? "Full Access · No approvals or sandbox. Change in Settings." : "Using Codex CLI permissions";
   },
-  launchSpec(kind = $("#provider").value) { return { kind, cwd: this.dir, account: $("#account").value, codexAccount: $("#codexAccount").value, model: $("#model").value, effort: $("#effort").value }; },
+  homeAccount() { return $("#provider").value === "deepseek" ? "deepseek" : $("#account").value; },
+  launchSpec(kind = $("#provider").value) {
+    if (kind === "deepseek") return { kind: "claude", cwd: this.dir, account: "deepseek", codexAccount: $("#codexAccount").value, model: "", effort: "" }; // its settings.json picks the model
+    return { kind, cwd: this.dir, account: $("#account").value, codexAccount: $("#codexAccount").value, model: $("#model").value, effort: $("#effort").value };
+  },
   setDir(d) { this.dir = d; $("#dir").textContent = d; this.apply({ cwd: d, recentDirs: [d, ...this.S.recentDirs.filter((x) => x !== d)].slice(0, 8) }); this.refreshChips(); },
   refreshChips() {
     $("#recentDirs").replaceChildren(...this.S.recentDirs.map((d) => h("button", { type: "button", textContent: shortPath(d, this.info.home), title: d, onclick: () => this.setDir(d) })));
   },
   async refreshHome() {
-    const acct = $("#account").value;
+    const acct = this.homeAccount();
     const sessions = await hex.sessions(acct);
-    if ($("#account").value !== acct) return;
+    if (this.homeAccount() !== acct) return;
     this.sessionList = sessions.map((s) => ({ ...s, account: acct }));
     this.renderHistory();
     this.renderSideSoon();
@@ -1128,7 +1133,7 @@ const app = {
     const dupe = [...this.panes.values()].find((p) => p.spec.sessionId === id);
     if (dupe) { this.focusPane(dupe); if (!dupe.alive) dupe.start({manualResume:true}); return; } // one pane per conversation
     const title = this.state.names[id] || s.title || "";
-    this.open([{ kind: "claude", cwd: s.cwd, account: s.account || this.S.account, model: s.model ?? $("#model").value, effort: s.effort ?? $("#effort").value, sessionId: id, title, renamed: !!(s.renamed || this.state.names[id]) }], {manualResume:true});
+    this.open([{ kind: "claude", cwd: s.cwd, account: s.account || this.S.account, model: s.model ?? (s.account === "deepseek" ? "" : $("#model").value), effort: s.effort ?? (s.account === "deepseek" ? "" : $("#effort").value), sessionId: id, title, renamed: !!(s.renamed || this.state.names[id]) }], {manualResume:true});
   },
   fillAccounts() {
     const sel = $("#account");
@@ -1145,7 +1150,8 @@ const app = {
     const add = (name, run, key = "", group = "") => c.push({ name, run, key, group });
     add("New agent (home)", () => this.show(null), "ctrl+t");
     add("New Codex agent", () => this.open([{ ...this.launchSpec("codex"), cwd: p?.spec.cwd || this.dir }]));
-    add("New Claude agent", () => this.open([{ ...this.launchSpec("claude"), cwd: p?.spec.cwd || this.dir, account: p?.spec.account || this.S.account }]));
+    if (this.info.deepseek) add("New DeepSeek agent", () => this.open([{ ...this.launchSpec("deepseek"), cwd: p?.spec.cwd || this.dir }]));
+    add("New Claude agent", () => this.open([{ ...this.launchSpec("claude"), cwd: p?.spec.cwd || this.dir, account: (p && !isDeepseek(p.spec) && p.spec.account) || this.S.account }]));
     if (p) {
       if (this.studio && ["claude","codex"].includes(p.spec.kind))
         add(p.el.querySelector(".composerToggle").title, () => p.toggleComposer());
@@ -1153,8 +1159,8 @@ const app = {
       add("Split down (new Claude agent)", () => this.split(p, "v", "claude"), "alt+shift+-");
       add("Split right (new Codex agent)", () => this.split(p, "h", "codex"));
       add("Split down (new Codex agent)", () => this.split(p, "v", "codex"));
-      add("Split right: PowerShell", () => this.split(p, "h", "shell"));
-      add("Split down: PowerShell", () => this.split(p, "v", "shell"));
+      add("Split right: " + this.info.shell, () => this.split(p, "h", "shell"));
+      add("Split down: " + this.info.shell, () => this.split(p, "v", "shell"));
       add(this.active?.max ? "Restore layout" : "Maximize pane", () => this.toggleMax(p), "ctrl+shift+m");
       add("Restart session", () => this.restartPane(p));
       add(p.alive ? "Stop agent" : "Start agent", () => (p.alive ? p.stop() : p.start()));
@@ -1420,6 +1426,8 @@ addEventListener("keydown", (e) => {
   const info = (app.info = await hex.init());
   app.S = info.settings;
   app.accounts = info.accounts;
+  if (app.S.account === "deepseek") app.S.account = "main"; // it was a Claude account before
+  if (info.deepseek) $("#provider").append(h("option", { value: "deepseek", textContent: "DeepSeek" }));
   app.codexAccounts = info.codexAccounts;
   app.dir = app.S.cwd;
   if (info.desktopGlass) {
@@ -1435,6 +1443,7 @@ addEventListener("keydown", (e) => {
   $("#acctBtn").insertAdjacentHTML("afterbegin", icon("user"));
   $("#newTab").insertAdjacentHTML("afterbegin", icon("plus"));
   $("#wisprBtn").hidden = !info.wispr;
+  $("#shellBtn").textContent = info.shell;
   $("#newTab").onclick = () => app.show(null);
   $("#paletteBtn").onclick = () => app.openPalette();
   $("#sideBtn").onclick = () => app.apply({ sidebar: !app.S.sidebar });
@@ -1513,8 +1522,8 @@ addEventListener("keydown", (e) => {
     $("#options").textContent = open ? "Less" : "Options";
   };
   $("#count").onchange = () => app.updateProvider();
-  $("#provider").value = app.S.provider;
-  $("#provider").onchange = (e) => { app.updateProvider(); app.apply({ provider: e.target.value }); };
+  $("#provider").value = app.S.provider === "deepseek" && !info.deepseek ? "claude" : app.S.provider;
+  $("#provider").onchange = (e) => { app.updateProvider(); app.apply({ provider: e.target.value }); app.refreshHome(); };
   app.updateProvider();
   $("#launch").onsubmit = (e) => { e.preventDefault(); const n = +$("#count").value || 1; app.open(Array.from({ length: n }, () => app.launchSpec())); };
   $("#contBtn").onclick = () => app.open([{ ...app.launchSpec(), continue: true }]);
@@ -1549,7 +1558,7 @@ addEventListener("keydown", (e) => {
       if (textContent === "Accounts") { app.renderAccounts(); app.checkAccounts(); }
       const help = [
         "Your custom palette stays saved when you switch styles.",
-        "", "", "Classic keeps controls visible. Windows reduced motion takes priority.",
+        "", "", "Classic keeps controls visible. Your system's reduced motion setting takes priority.",
         "Sign-in runs in the official Claude and Codex tools. MONOLITH never sees your password.",
         "Permission changes apply when starting or restarting a pane."
       ][index];

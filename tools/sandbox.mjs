@@ -23,7 +23,12 @@ const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true
 
 put(path.join(bin, "claude.cmd"), `@"${process.execPath}" "${path.join(root, "tools", "fake-claude.js")}" %*\r\n`);
 put(path.join(bin, "codex.cmd"), `@"${process.execPath}" "${path.join(root, "tools", "fake-codex.js")}" %*\r\n`);
+if (process.platform !== "win32") for (const name of ["claude", "codex"]) {
+  put(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, "tools", `fake-${name}.js`)}" "$@"\n`);
+  fs.chmodSync(path.join(bin, name), 0o755);
+}
 put(path.join(home, ".claude-work", ".monolith-account"), "sandbox");
+put(path.join(home, ".claude-deepseek", ".monolith-account"), "sandbox");
 let demoFile;
 ["Fix the login form", "Plan the new landing page", "Rename photos by date", "Speed up the export"].forEach((title, i) => {
   const cwd = path.join(home, "Projects", ["shop", "site", "photos", "exporter"][i]);
@@ -493,7 +498,7 @@ else {
     const checkGrid = async () => {
       const ids = await processes();
       await until("grid header alignment", headerFits);
-      if (!await js("Array.from(app.active.el.querySelectorAll('.ptitle')).every((t,i)=>t.textContent.startsWith((i+1)+' · ') && t.textContent===document.querySelectorAll('.agent .aname')[i].textContent)")) throw Error("pane numbers disagree");
+      await until("matching pane numbers", () => js("Array.from(app.active.el.querySelectorAll('.ptitle')).every((t,i)=>t.textContent.startsWith((i+1)+' · ') && t.textContent===document.querySelectorAll('.agent .aname')[i].textContent)"));
       if (!await js("Array.from(app.active.el.querySelectorAll('.pcomp .send')).every(b=>b.getBoundingClientRect().right<=b.closest('.pane').getBoundingClientRect().right)")) throw Error("composer overflow");
       if (new Set(ids).size !== 4 || original.some((pid,i) => ids[i] !== pid)) throw Error("grid restarted a process");
       if (!await js("Array.from(app.active.el.querySelectorAll('.pane')).every(p=>Math.abs(p.offsetWidth*2+5-app.active.el.clientWidth)<=1 && Math.abs(p.offsetHeight*2+5-app.active.el.clientHeight)<=1)")) throw Error("unequal grid");
@@ -605,6 +610,12 @@ else {
     if (!await js("app.focus.spec.composer===true && !app.focus.comp.el.hidden")) throw Error("Lost pane composer preference on restore");
     }
     if (!process.argv.includes('--boss') && !process.argv.includes('--speed') && !deep && !measure && !probe) await (await import("./review.mjs")).review({js,cdp,shot,until,sleep});
+    if (smoke && !measure && !probe) {
+      const ds = await js(`(async()=>{const p=document.querySelector('#provider'),was=p.value;p.value='deepseek';p.onchange({target:p});
+        const a=app.launchSpec(),c=app.launchSpec('claude'),r={label:document.querySelector('#go').textContent,ds:[a.kind,a.account,a.model].join(),claude:c.account,listed:app.accounts.includes('deepseek'),still:(await hex.accounts()).includes('deepseek')};
+        p.value=was;p.onchange({target:p});return JSON.stringify(r)})()`);
+      if (ds !== '{"label":"Start DeepSeek","ds":"claude,deepseek,","claude":"main","listed":false,"still":false}') throw Error("DeepSeek choice: " + ds);
+    }
     if (errors.length) throw new Error(`errors in the window:\n${errors.join("\n")}`);
   } catch (e) { if (errors.length) console.error(errors); failed = e; }
   // Only this run's own process tree.
